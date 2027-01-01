@@ -44,7 +44,9 @@ class AlarmService {
   static bool _initialized = false;
   static String? lastError;
 
-  static const String _channelId = 'vardiyam_alarm_v3';
+  static const String _channelId = 'vardiyam_alarm_v4';
+  static final AndroidNotificationSound _alarmSound =
+      RawResourceAndroidNotificationSound('vardiyam_alarm');
 
   static bool get isSupported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -73,18 +75,20 @@ class AlarmService {
         for (final oldId in const [
           'vardiyam_shift_alarm_v1',
           'vardiyam_alarm_v2',
+          'vardiyam_alarm_v3',
         ]) {
           try {
             await android.deleteNotificationChannel(oldId);
           } catch (_) {}
         }
         await android.createNotificationChannel(
-          const AndroidNotificationChannel(
+          AndroidNotificationChannel(
             _channelId,
             'Nöbet Alarmları',
             description: 'Nöbet öncesi çalan yüksek öncelikli alarmlar.',
             importance: Importance.max,
             playSound: true,
+            sound: _alarmSound,
             enableVibration: true,
             audioAttributesUsage: AudioAttributesUsage.alarm,
           ),
@@ -235,6 +239,7 @@ class AlarmService {
       priority: Priority.max,
       category: AndroidNotificationCategory.alarm,
       playSound: true,
+      sound: _alarmSound,
       enableVibration: true,
       audioAttributesUsage: AudioAttributesUsage.alarm,
       visibility: NotificationVisibility.public,
