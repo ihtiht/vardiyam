@@ -1,223 +1,275 @@
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+import '../core/alarm_planner.dart';
 import '../core/date_utils_tr.dart';
-import '../core/shift_engine.dart';
 import '../models/shift_models.dart';
 
 class AlarmScheduleSummary {
-  final int scheduledCount;
-  final DateTime? nextAlarmTime;
+  final int count;
+  final DateTime? next;
   final String message;
 
   const AlarmScheduleSummary({
-    required this.scheduledCount,
-    this.nextAlarmTime,
+    required this.count,
+    this.next,
     required this.message,
   });
 }
 
-/// Platform-safe akıllı nöbet alarmı servisi.
-/// Android'de exactAllowWhileIdle + Alarm ses kanalı kullanır.
-/// Web / iPhone PWA tarafında güvenli biçimde no-op döner (yerine .ics aktarımı kullanılır).
+class AlarmPermissionState {
+  final bool notificationsEnabled;
+  final bool exactAlarmsAllowed;
+
+  const AlarmPermissionState({
+    required this.notificationsEnabled,
+    required this.exactAlarmsAllowed,
+  });
+}
+
+/// Nöbet alarmı servisi. Hiçbir metot hata fırlatmaz (tümü try/catch içinde).
+/// Yalnızca Android'de çalışır; web / iPhone'da no-op.
 class AlarmService {
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   static bool _initialized = false;
 
-  static const String _channelId = 'vardiyam_shift_alarm_v1';
-  static const String _channelName = 'Vardiyam Nöbet Alarmları';
-  static const String _channelDesc =
-      'Gündüz ve gece nöbetlerinden önce çalan yüksek öncelikli alarmlar.';
+  static const String _channelId = 'vardiyam_alarm_v2';
+  static const String _oldChannelId = 'vardiyam_shift_alarm_v1';
+  static final AndroidNotificationSound _alarmSound =
+      UriAndroidNotificationSound('content://settings/system/alarm_alert');
 
-  static bool get isNativeAlarmSupported =>
+  static bool get isSupported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  static AndroidFlutterLocalNotificationsPlugin? get _android =>
+      _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+
   static Future<void> initialize() async {
-    if (_initialized || !isNativeAlarmSupported) return;
-    tz.initializeTimeZones();
-    // Türkiye sabit UTC+3 (Europe/Istanbul)
+    if (_initialized || !isSupported) return;
     try {
-      tz.setLocalLocation(tz.getLocation('Europe/Istanbul'));
+      tz.initializeTimeZones();
+      try {
+        tz.setLocalLocation(tz.getLocation('Europe/Istanbul'));
+      } catch (_) {
+        tz.setLocalLocation(tz.UTC);
+      }
+
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      await _plugin.initialize(
+        const InitializationSettings(android: androidInit),
+      );
+
+      final android = _android;
+      if (android != null) {
+        try {
+          await android.deleteNotificationChannel(_oldChannelId);
+        } catch (_) {}
+        await android.createNotificationChannel(
+          AndroidNotificationChannel(
+            _channelId,
+            'Nöbet Alarmları',
+            description: 'Nöbet öncesi çalan alarmlar.',
+            importance: Importance.max,
+            playSound: true,
+            enableVibration: true,
+            sound: _alarmSound,
+            audioAttributesUsage: AudioAttributesUsage.alarm,
+          ),
+        );
+      }
+      _initialized = true;
+    } catch (e) {
+      debugPrint('AlarmService.initialize hata: $e');
+    }
+  }
+
+  static Future<AlarmPermissionState> permissionState() async {
+    if (!isSupported) {
+      return const AlarmPermissionState(
+        notificationsEnabled: false,
+        exactAlarmsAllowed: false,
+      );
+    }
+    try {
+      await initialize();
+      final android = _android;
+      final notif = await android?.areNotificationsEnabled() ?? true;
+      final exact = await android?.canScheduleExactNotifications() ?? true;
+      return AlarmPermissionState(
+        notificationsEnabled: notif,
+        exactAlarmsAllowed: exact,
+      );
     } catch (_) {
-      tz.setLocalLocation(tz.UTC);
-    }
-
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const settings = InitializationSettings(android: androidInit);
-    await _plugin.initialize(settings);
-
-    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    if (androidPlugin != null) {
-      await androidPlugin.createNotificationChannel(
-        const AndroidNotificationChannel(
-          _channelId,
-          _channelName,
-          description: _channelDesc,
-          importance: Importance.max,
-          playSound: true,
-          enableVibration: true,
-          audioAttributesUsage: AudioAttributesUsage.alarm,
-        ),
+      return const AlarmPermissionState(
+        notificationsEnabled: true,
+        exactAlarmsAllowed: true,
       );
     }
-
-    _initialized = true;
   }
 
-  static Future<bool> requestPermissions() async {
-    if (!isNativeAlarmSupported) return false;
-    await initialize();
-    final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    if (androidPlugin == null) return false;
-    final notifGranted =
-        await androidPlugin.requestNotificationsPermission() ?? true;
-    final exactGranted =
-        await androidPlugin.requestExactAlarmsPermission() ?? true;
-    return notifGranted && exactGranted;
+  static Future<void> requestNotificationPermission() async {
+    if (!isSupported) return;
+    try {
+      await initialize();
+      await _android?.requestNotificationsPermission();
+    } catch (e) {
+      debugPrint('requestNotificationPermission hata: $e');
+    }
   }
 
-  static Future<AlarmScheduleSummary> rescheduleAll(AppSettings settings) async {
-    if (!isNativeAlarmSupported) {
+  /// Yalnızca kullanıcı butona bastığında çağrılır (sistem ayarlarını açar).
+  static Future<void> openExactAlarmSettings() async {
+    if (!isSupported) return;
+    try {
+      await initialize();
+      await _android?.requestExactAlarmsPermission();
+    } catch (e) {
+      debugPrint('openExactAlarmSettings hata: $e');
+    }
+  }
+
+  static Future<AlarmScheduleSummary> rescheduleAll(
+    AppSettings settings,
+    List<Leave> leaves,
+  ) async {
+    if (!isSupported) {
       return const AlarmScheduleSummary(
-        scheduledCount: 0,
-        message:
-            'iPhone / Web sürümünde arka plan çalar saati yerine takvim (.ics) uyarısı kullanın.',
+        count: 0,
+        message: 'Alarm yalnızca Android uygulamasında çalışır.',
       );
     }
+    try {
+      await initialize();
+      try {
+        await _plugin.cancelAll();
+      } catch (_) {}
 
-    await initialize();
-    await _plugin.cancelAll();
-
-    final pref = settings.alarm;
-    final hasDay = pref.dayAlarmEnabled && pref.dayOffsetMinutes != null;
-    final hasNight = pref.nightAlarmEnabled && pref.nightOffsetMinutes != null;
-
-    if (!hasDay && !hasNight) {
-      return const AlarmScheduleSummary(
-        scheduledCount: 0,
-        message: 'Aktif alarm yok. Süre seçip alarmı açabilirsiniz.',
-      );
-    }
-
-    final now = DateTime.now();
-    int id = 1000;
-    int scheduled = 0;
-    DateTime? firstAlarm;
-
-    // Android'in güvenli alarm limiti içinde kalmak için önümüzdeki 60 günü planla
-    // (12/24-12/48'de 60 gün ≈ 15 gündüz + 15 gece = maks 30 alarm).
-    for (int i = 0; i < 60; i++) {
-      final day = DateTime(now.year, now.month, now.day).add(Duration(days: i));
-      final phase = ShiftEngine.phaseFor(settings.myShift, day);
-
-      if (phase == ShiftPhase.day && hasDay) {
-        final shiftStart = DateTime(
-          day.year,
-          day.month,
-          day.day,
-          settings.dayStartMinutes ~/ 60,
-          settings.dayStartMinutes % 60,
+      final planned = AlarmPlanner.plan(settings, leaves, DateTime.now());
+      if (planned.isEmpty) {
+        return const AlarmScheduleSummary(
+          count: 0,
+          message: 'Aktif alarm yok.',
         );
-        final alarmTime =
-            shiftStart.subtract(Duration(minutes: pref.dayOffsetMinutes!));
-        if (alarmTime.isAfter(now)) {
-          await _scheduleOne(
-            id: id++,
-            whenLocal: alarmTime,
-            title: 'Gündüz Nöbeti — ${settings.myShift.fullName}',
-            body:
-                '${DateUtilsTr.formatTime(settings.dayStartMinutes)} nöbetine ${pref.dayOffsetMinutes} dakika kaldı.',
-          );
-          firstAlarm ??= alarmTime;
-          scheduled++;
-        }
-      } else if (phase == ShiftPhase.night && hasNight) {
-        final shiftStart = DateTime(
-          day.year,
-          day.month,
-          day.day,
-          settings.nightStartMinutes ~/ 60,
-          settings.nightStartMinutes % 60,
+      }
+
+      bool exact = true;
+      try {
+        exact = await _android?.canScheduleExactNotifications() ?? true;
+      } catch (_) {}
+
+      int id = 1000;
+      int ok = 0;
+      DateTime? first;
+      for (final p in planned) {
+        final title = p.phase == ShiftPhase.day
+            ? 'Gündüz nöbeti'
+            : 'Gece nöbeti';
+        final body =
+            '${DateUtilsTr.formatTime(p.shiftStart.hour * 60 + p.shiftStart.minute)} nöbetine hazırlan.';
+        final done = await _scheduleOne(
+          id: id++,
+          whenLocal: p.when,
+          title: title,
+          body: body,
+          exact: exact,
         );
-        final alarmTime =
-            shiftStart.subtract(Duration(minutes: pref.nightOffsetMinutes!));
-        if (alarmTime.isAfter(now)) {
-          await _scheduleOne(
-            id: id++,
-            whenLocal: alarmTime,
-            title: 'Gece Nöbeti — ${settings.myShift.fullName}',
-            body:
-                '${DateUtilsTr.formatTime(settings.nightStartMinutes)} nöbetine ${pref.nightOffsetMinutes} dakika kaldı.',
-          );
-          firstAlarm ??= alarmTime;
-          scheduled++;
+        if (done) {
+          ok++;
+          first ??= p.when;
         }
       }
+      return AlarmScheduleSummary(
+        count: ok,
+        next: first,
+        message: ok > 0 ? '$ok alarm kuruldu.' : 'Alarm kurulamadı.',
+      );
+    } catch (e) {
+      debugPrint('rescheduleAll hata: $e');
+      return const AlarmScheduleSummary(
+        count: 0,
+        message: 'Alarm kurulurken bir sorun oluştu.',
+      );
     }
-
-    return AlarmScheduleSummary(
-      scheduledCount: scheduled,
-      nextAlarmTime: firstAlarm,
-      message: '$scheduled nöbet alarmı kuruldu.',
-    );
   }
 
-  static Future<void> _scheduleOne({
+  static Future<bool> _scheduleOne({
     required int id,
     required DateTime whenLocal,
     required String title,
     required String body,
+    required bool exact,
   }) async {
-    final tzTime = tz.TZDateTime(
-      tz.local,
-      whenLocal.year,
-      whenLocal.month,
-      whenLocal.day,
-      whenLocal.hour,
-      whenLocal.minute,
-    );
+    try {
+      final tzTime = tz.TZDateTime(
+        tz.local,
+        whenLocal.year,
+        whenLocal.month,
+        whenLocal.day,
+        whenLocal.hour,
+        whenLocal.minute,
+        whenLocal.second,
+      );
 
-    const androidDetails = AndroidNotificationDetails(
-      _channelId,
-      _channelName,
-      channelDescription: _channelDesc,
-      importance: Importance.max,
-      priority: Priority.max,
-      category: AndroidNotificationCategory.alarm,
-      fullScreenIntent: true,
-      playSound: true,
-      enableVibration: true,
-      audioAttributesUsage: AudioAttributesUsage.alarm,
-      visibility: NotificationVisibility.public,
-      autoCancel: false,
-      ongoing: true,
-    );
+      final details = AndroidNotificationDetails(
+        _channelId,
+        'Nöbet Alarmları',
+        channelDescription: 'Nöbet öncesi çalan alarmlar.',
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.alarm,
+        playSound: true,
+        sound: _alarmSound,
+        enableVibration: true,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        visibility: NotificationVisibility.public,
+        autoCancel: true,
+        ongoing: false,
+        additionalFlags: Int32List.fromList(<int>[4]), // FLAG_INSISTENT
+        actions: const <AndroidNotificationAction>[
+          AndroidNotificationAction('kapat', 'Kapat', cancelNotification: true),
+        ],
+      );
 
-    await _plugin.zonedSchedule(
-      id,
-      title,
-      body,
-      tzTime,
-      const NotificationDetails(android: androidDetails),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
-    );
+      await _plugin.zonedSchedule(
+        id,
+        title,
+        body,
+        tzTime,
+        NotificationDetails(android: details),
+        androidScheduleMode: exact
+            ? AndroidScheduleMode.alarmClock
+            : AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+      return true;
+    } catch (e) {
+      debugPrint('zonedSchedule hata: $e');
+      return false;
+    }
   }
 
-  static Future<void> triggerTestAlarm() async {
-    if (!isNativeAlarmSupported) return;
-    await initialize();
-    final now = DateTime.now().add(const Duration(seconds: 5));
-    await _scheduleOne(
-      id: 9999,
-      whenLocal: now,
-      title: 'Vardiyam Test Alarmı',
-      body: 'Alarm sesi ve bildirimi çalışıyor.',
-    );
+  static Future<bool> triggerTest() async {
+    if (!isSupported) return false;
+    try {
+      await initialize();
+      bool exact = true;
+      try {
+        exact = await _android?.canScheduleExactNotifications() ?? true;
+      } catch (_) {}
+      return _scheduleOne(
+        id: 9999,
+        whenLocal: DateTime.now().add(const Duration(seconds: 10)),
+        title: 'Vardiyam test alarmı',
+        body: 'Alarm sesi çalışıyor.',
+        exact: exact,
+      );
+    } catch (_) {
+      return false;
+    }
   }
 }

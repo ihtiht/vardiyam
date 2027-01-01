@@ -19,8 +19,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  static const List<int> _quickOffsets = [15, 20, 30, 40, 45, 50, 60, 75, 90, 120];
-
   bool _checkingUpdate = false;
   bool _installingUpdate = false;
   UpdateCheckResult? _updateResult;
@@ -34,24 +32,81 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  Future<void> _pickShiftTime({required bool isDay}) async {
-    final s = widget.controller.settings;
-    final currentMin = isDay ? s.dayStartMinutes : s.nightStartMinutes;
-    final picked = await showTimePicker(
+  Future<TimeOfDay?> _showTurkishTimePicker({
+    required TimeOfDay initial,
+    required String helpText,
+  }) {
+    return showTimePicker(
       context: context,
-      initialTime: TimeOfDay(hour: currentMin ~/ 60, minute: currentMin % 60),
-      helpText: isDay
-          ? 'Gündüz Vardiyası Başlangıcı'
-          : 'Gece Vardiyası Başlangıcı',
+      initialTime: initial,
+      helpText: helpText,
       cancelText: 'İptal',
       confirmText: 'Kaydet',
+      builder: (context, child) {
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+          child: child!,
+        );
+      },
+    );
+  }
+
+  Future<void> _pickDayStart() async {
+    final s = widget.controller.settings;
+    final picked = await _showTurkishTimePicker(
+      initial: TimeOfDay(
+        hour: s.dayStartMinutes ~/ 60,
+        minute: s.dayStartMinutes % 60,
+      ),
+      helpText: 'Gündüz Nöbeti Başlangıcı',
     );
     if (picked == null) return;
     final total = picked.hour * 60 + picked.minute;
-    await widget.controller.setShiftTimes(
-      dayStartMinutes: isDay ? total : s.dayStartMinutes,
-      nightStartMinutes: isDay ? s.nightStartMinutes : total,
+    if (total >= 12 * 60) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gündüz nöbeti başlangıcı 12:00\'den önce olmalı.'),
+        ),
+      );
+      return;
+    }
+    await widget.controller.setDayStart(total);
+  }
+
+  Future<void> _pickAlarmTime({required bool isDay}) async {
+    final s = widget.controller.settings;
+    final existing = isDay ? s.dayAlarmMinutes : s.nightAlarmMinutes;
+    final fallback = isDay
+        ? ((s.dayStartMinutes - 60 + 1440) % 1440)
+        : ((s.nightStartMinutes - 60 + 1440) % 1440);
+    final initMins = existing ?? fallback;
+
+    final picked = await _showTurkishTimePicker(
+      initial: TimeOfDay(hour: initMins ~/ 60, minute: initMins % 60),
+      helpText: isDay ? 'Gündüz Nöbeti Alarm Saati' : 'Gece Nöbeti Alarm Saati',
     );
+    if (picked == null) return;
+    final total = picked.hour * 60 + picked.minute;
+    if (isDay) {
+      await widget.controller.setDayAlarm(total, true);
+    } else {
+      await widget.controller.setNightAlarm(total, true);
+    }
+  }
+
+  Future<void> _toggleAlarm({required bool isDay, required bool value}) async {
+    final s = widget.controller.settings;
+    final mins = isDay ? s.dayAlarmMinutes : s.nightAlarmMinutes;
+    if (value && mins == null) {
+      await _pickAlarmTime(isDay: isDay);
+      return;
+    }
+    if (isDay) {
+      await widget.controller.setDayAlarm(mins, value);
+    } else {
+      await widget.controller.setNightAlarm(mins, value);
+    }
   }
 
   Future<void> _checkUpdates() async {
@@ -79,174 +134,272 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _updateAlarm(AlarmPreferences newPref) async {
-    if (AlarmService.isNativeAlarmSupported &&
-        (newPref.dayAlarmEnabled || newPref.nightAlarmEnabled)) {
-      await AlarmService.requestPermissions();
-    }
-    final summary = await widget.controller.updateAlarmPreferences(newPref);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(summary.message)),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = widget.controller.settings;
-    final alarm = s.alarm;
-    final isAndroid = AlarmService.isNativeAlarmSupported;
+    final myShift = s.myShift ?? ShiftGroup.C;
+    final isAndroid = AlarmService.isSupported;
+    final perm = widget.controller.permissionState;
+    final alarmSummary = widget.controller.lastAlarmSummary;
+    final dayStartText = DateUtilsTr.formatTime(s.dayStartMinutes);
+    final nightStartText = DateUtilsTr.formatTime(s.nightStartMinutes);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'Alarm & Ayarlar',
+          'Ayarlar',
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          // 1. Akıllı Nöbet Öncesi Alarm Bölümü
+          // 1. Vardiyam
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.alarm_rounded, color: Color(0xFFF59E0B)),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Akıllı Nöbet Alarmı',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const Text(
+                    'Vardiyam',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 10),
+                  ShiftGroupSelector(
+                    selected: myShift,
+                    onChanged: widget.controller.setMyShift,
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          // 2. Nöbet Saati (tek ayar: gündüz başlangıcı)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Nöbet Saati',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    isAndroid
-                        ? 'Sadece Gündüz ve Gece nöbetlerinizden önce çalar. Gece Çıkışı ve Tam Tatil günlerinde otomatik susar.'
-                        : 'iPhone / Web sürümünde Apple kısıtlaması nedeniyle arka plan çalar saati yerine 6 aylık takvim uyarısı (.ics) indirebilirsiniz.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: Theme.of(context)
-                          .colorScheme
-                          .onSurface
-                          .withOpacity(0.72),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Gündüz Nöbeti Alarmı
-                  _AlarmOffsetBlock(
-                    title: 'Gündüz Nöbeti Alarmı',
-                    icon: Icons.wb_sunny_rounded,
-                    color: ShiftPhase.day.color,
-                    shiftStartMinutes: s.dayStartMinutes,
-                    enabled: alarm.dayAlarmEnabled,
-                    offsetMinutes: alarm.dayOffsetMinutes,
-                    quickOffsets: _quickOffsets,
-                    onToggle: (val) async {
-                      if (val && alarm.dayOffsetMinutes == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Önce nöbetten kaç dakika önce çalacağını seçin.',
-                            ),
-                          ),
-                        );
-                        return;
-                      }
-                      await _updateAlarm(alarm.copyWith(dayAlarmEnabled: val));
-                    },
-                    onOffsetSelected: (mins) => _updateAlarm(
-                      alarm.copyWith(
-                        dayOffsetMinutes: mins,
-                        dayAlarmEnabled: true,
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.wb_sunny_rounded,
+                        color: ShiftPhase.day.color),
+                    title: const Text('Gündüz başlangıcı'),
+                    subtitle: Text('Gece: $nightStartText – $dayStartText'),
+                    trailing: Text(
+                      dayStartText,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
+                    onTap: _pickDayStart,
                   ),
+                ],
+              ),
+            ),
+          ),
 
-                  const Divider(height: 28),
+          const SizedBox(height: 14),
 
-                  // Gece Nöbeti Alarmı
-                  _AlarmOffsetBlock(
-                    title: 'Gece Nöbeti Alarmı',
-                    icon: Icons.nights_stay_rounded,
-                    color: ShiftPhase.night.color,
-                    shiftStartMinutes: s.nightStartMinutes,
-                    enabled: alarm.nightAlarmEnabled,
-                    offsetMinutes: alarm.nightOffsetMinutes,
-                    quickOffsets: _quickOffsets,
-                    onToggle: (val) async {
-                      if (val && alarm.nightOffsetMinutes == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Önce nöbetten kaç dakika önce çalacağını seçin.',
+          // 3. Alarmlar (Android) / iPhone PWA açıklaması
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: isAndroid
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.alarm_rounded, color: Color(0xFFF59E0B)),
+                            SizedBox(width: 8),
+                            Text(
+                              'Alarmlar',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Sadece nöbet günlerinde çalar; istirahat ve izin günlerinde çalmaz.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withOpacity(0.7),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        _AlarmClockRow(
+                          icon: Icons.wb_sunny_rounded,
+                          color: ShiftPhase.day.color,
+                          title: 'Gündüz nöbeti alarmı',
+                          timeText: s.dayAlarmMinutes != null
+                              ? DateUtilsTr.formatTime(s.dayAlarmMinutes!)
+                              : 'Saat seç',
+                          hasTime: s.dayAlarmMinutes != null,
+                          enabled: s.dayAlarmEnabled,
+                          onTapTime: () => _pickAlarmTime(isDay: true),
+                          onToggle: (v) => _toggleAlarm(isDay: true, value: v),
+                        ),
+                        const Divider(height: 16),
+                        _AlarmClockRow(
+                          icon: Icons.nights_stay_rounded,
+                          color: ShiftPhase.night.color,
+                          title: 'Gece nöbeti alarmı',
+                          timeText: s.nightAlarmMinutes != null
+                              ? DateUtilsTr.formatTime(s.nightAlarmMinutes!)
+                              : 'Saat seç',
+                          hasTime: s.nightAlarmMinutes != null,
+                          enabled: s.nightAlarmEnabled,
+                          onTapTime: () => _pickAlarmTime(isDay: false),
+                          onToggle: (v) => _toggleAlarm(isDay: false, value: v),
+                        ),
+                        if (alarmSummary?.next != null) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            'Sıradaki alarm: ${DateUtilsTr.formatShort(alarmSummary!.next!)} • ${DateUtilsTr.formatTime(alarmSummary.next!.hour * 60 + alarmSummary.next!.minute)}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF10B981),
                             ),
                           ),
-                        );
-                        return;
-                      }
-                      await _updateAlarm(
-                        alarm.copyWith(nightAlarmEnabled: val),
-                      );
-                    },
-                    onOffsetSelected: (mins) => _updateAlarm(
-                      alarm.copyWith(
-                        nightOffsetMinutes: mins,
-                        nightAlarmEnabled: true,
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (isAndroid)
+                        ],
+                        if (perm != null && !perm.exactAlarmsAllowed) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: Colors.amber.withOpacity(0.14),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                  color: Colors.amber.withOpacity(0.5)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.warning_amber_rounded,
+                                    color: Colors.amber, size: 20),
+                                const SizedBox(width: 8),
+                                const Expanded(
+                                  child: Text(
+                                    'Tam saatinde çalması için kesin alarm izni gerekli.',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () async {
+                                    await AlarmService.openExactAlarmSettings();
+                                    await widget.controller
+                                        .refreshPermissionState();
+                                    await widget.controller.syncAlarms();
+                                  },
+                                  child: const Text('İzin ver'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
                         OutlinedButton.icon(
                           onPressed: () async {
-                            await AlarmService.requestPermissions();
-                            await AlarmService.triggerTestAlarm();
+                            await AlarmService.requestNotificationPermission();
+                            final ok = await AlarmService.triggerTest();
                             if (!mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
+                              SnackBar(
                                 content: Text(
-                                  'Test alarmı 5 saniye sonra çalacak.',
+                                  ok
+                                      ? 'Test alarmı 10 saniye sonra çalacak.'
+                                      : 'Test alarmı kurulamadı. Bildirim iznini kontrol edin.',
                                 ),
                               ),
                             );
                           },
                           icon: const Icon(Icons.notifications_active_rounded,
                               size: 18),
-                          label: const Text('Test Alarmı (5 sn)'),
+                          label: const Text('Test alarmı (10 sn)'),
                         ),
-                      FilledButton.tonalIcon(
-                        onPressed: () => IcsExportService.shareIcs(s),
-                        icon: const Icon(Icons.event_available_rounded,
-                            size: 18),
-                        label: const Text('Takvime Aktar (.ics)'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'İpucu: Xiaomi / Samsung cihazlarda telefon Ayarlar → Pil bölümünden Vardiyam için "Kısıtlama yok" seçmeniz alarmın dakikliğini artırır.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withOpacity(0.6),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.event_available_rounded,
+                                color: Color(0xFFF59E0B)),
+                            SizedBox(width: 8),
+                            Text(
+                              'iPhone / Web Uyarıları',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Apple kısıtlaması nedeniyle web uygulamaları arka planda çalar saat kuramaz. Aşağıdaki "Takvime Aktar (.ics)" ile 6 aylık nöbetlerinizi Apple Takvim\'e ekleyebilirsiniz.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withOpacity(0.75),
+                          ),
+                        ),
+                      ],
+                    ),
             ),
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // 2. Vardiya ve Saat Ayarları
+          // 4. Takvime Aktar (.ics)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.calendar_month_rounded),
+              title: const Text(
+                'Takvime Aktar (.ics)',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('6 aylık nöbetleri telefon takvimine ekle'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () =>
+                  IcsExportService.shareIcs(s, widget.controller.leaves),
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          // 5. Tema
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -254,59 +407,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Kendi Vardiyam',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 10),
-                  ShiftGroupSelector(
-                    selected: s.myShift,
-                    onChanged: widget.controller.setMyShift,
-                  ),
-                  const SizedBox(height: 16),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.wb_sunny_rounded,
-                        color: ShiftPhase.day.color),
-                    title: const Text('Gündüz Vardiya Başlangıcı'),
-                    trailing: Text(
-                      DateUtilsTr.formatTime(s.dayStartMinutes),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    onTap: () => _pickShiftTime(isDay: true),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.nights_stay_rounded,
-                        color: ShiftPhase.night.color),
-                    title: const Text('Gece Vardiya Başlangıcı'),
-                    trailing: Text(
-                      DateUtilsTr.formatTime(s.nightStartMinutes),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    onTap: () => _pickShiftTime(isDay: false),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 16),
-
-          // 3. Tema
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Görünüm Teması',
+                    'Tema',
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 10),
@@ -330,120 +431,104 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                     selected: {s.themeMode},
                     onSelectionChanged: (set) =>
-                        widget.controller.setThemeMode(set.first),
+                        widget.controller.setTheme(set.first),
                   ),
                 ],
               ),
             ),
           ),
 
-          const SizedBox(height: 16),
-
-          // 4. GitHub Uygulama İçi Güncelleme
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.system_update_rounded, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
+          // 6. Güncellemeler (Web'de gizli)
+          if (!kIsWeb) ...[
+            const SizedBox(height: 14),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.system_update_rounded, size: 20),
+                        const SizedBox(width: 8),
+                        Text(
                           'Güncellemeler (v$_appVersion)',
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    kIsWeb
-                        ? 'Web/iPhone PWA sürümü tarayıcı yenilendiğinde otomatik güncellenir.'
-                        : 'GitHub Releases üzerinden yeni sürümü kontrol eder ve APK\'yı doğrudan indirip kurar.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: Theme.of(context)
-                          .colorScheme
-                          .onSurface
-                          .withOpacity(0.72),
+                      ],
                     ),
-                  ),
-                  if (_updateResult != null) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      _updateResult!.message,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: _updateResult!.hasUpdate
-                            ? const Color(0xFF10B981)
-                            : null,
-                      ),
-                    ),
-                    if (_updateResult!.hasUpdate &&
-                        (_updateResult!.releaseNotes ?? '').isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          _updateResult!.releaseNotes!,
-                          style: const TextStyle(fontSize: 12),
+                    if (_updateResult != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _updateResult!.message,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: _updateResult!.hasUpdate
+                              ? const Color(0xFF10B981)
+                              : null,
                         ),
                       ),
-                  ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: _checkingUpdate ? null : _checkUpdates,
-                        icon: _checkingUpdate
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.refresh_rounded, size: 18),
-                        label: const Text('Güncelleme Kontrol Et'),
-                      ),
-                      if (_updateResult?.hasUpdate == true) ...[
-                        const SizedBox(width: 8),
-                        FilledButton.icon(
-                          onPressed: _installingUpdate ? null : _installUpdate,
-                          icon: _installingUpdate
+                      if (_updateResult!.hasUpdate &&
+                          (_updateResult!.releaseNotes ?? '').isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            _updateResult!.releaseNotes!,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                    ],
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _checkingUpdate ? null : _checkUpdates,
+                          icon: _checkingUpdate
                               ? const SizedBox(
                                   width: 14,
                                   height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
                                 )
-                              : const Icon(Icons.download_rounded, size: 18),
-                          label: const Text('Güncelle'),
+                              : const Icon(Icons.refresh_rounded, size: 18),
+                          label: const Text('Güncelleme Kontrol Et'),
                         ),
+                        if (_updateResult?.hasUpdate == true) ...[
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed:
+                                _installingUpdate ? null : _installUpdate,
+                            icon: _installingUpdate
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.download_rounded, size: 18),
+                            label: const Text('Güncelle'),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
+          ],
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
           Center(
             child: Text(
-              'Vardiyam • 12/24 – 12/48 Sabit Döngü\nReferans: 1 Ocak 2027 (B: Gündüz, D: Gece, C: Çıkış, A: Tatil)',
-              textAlign: TextAlign.center,
+              'Vardiyam v$_appVersion • 12/24 – 12/48',
               style: TextStyle(
                 fontSize: 11.5,
-                color: Theme.of(context)
-                    .colorScheme
-                    .onSurface
-                    .withOpacity(0.55),
+                color:
+                    Theme.of(context).colorScheme.onSurface.withOpacity(0.5),
               ),
             ),
           ),
@@ -453,42 +538,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 }
 
-class _AlarmOffsetBlock extends StatelessWidget {
-  final String title;
+class _AlarmClockRow extends StatelessWidget {
   final IconData icon;
   final Color color;
-  final int shiftStartMinutes;
+  final String title;
+  final String timeText;
+  final bool hasTime;
   final bool enabled;
-  final int? offsetMinutes;
-  final List<int> quickOffsets;
+  final VoidCallback onTapTime;
   final ValueChanged<bool> onToggle;
-  final ValueChanged<int> onOffsetSelected;
 
-  const _AlarmOffsetBlock({
-    required this.title,
+  const _AlarmClockRow({
     required this.icon,
     required this.color,
-    required this.shiftStartMinutes,
+    required this.title,
+    required this.timeText,
+    required this.hasTime,
     required this.enabled,
-    required this.offsetMinutes,
-    required this.quickOffsets,
+    required this.onTapTime,
     required this.onToggle,
-    required this.onOffsetSelected,
   });
 
   @override
   Widget build(BuildContext context) {
-    final alarmTimeLabel = offsetMinutes != null
-        ? DateUtilsTr.formatTime(shiftStartMinutes - offsetMinutes!)
-        : 'Süre seçilmedi';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+    return InkWell(
+      onTap: onTapTime,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
           children: [
             Icon(icon, color: color, size: 22),
-            const SizedBox(width: 8),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -496,67 +577,28 @@ class _AlarmOffsetBlock extends StatelessWidget {
                   Text(
                     title,
                     style: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
+                  const SizedBox(height: 2),
                   Text(
-                    offsetMinutes != null
-                        ? '$offsetMinutes dk önce → $alarmTimeLabel'
-                        : 'Henüz süre seçilmedi',
+                    timeText,
                     style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: offsetMinutes != null ? color : Colors.grey,
+                      fontSize: hasTime ? 26 : 16,
+                      fontWeight: FontWeight.w900,
+                      color: hasTime
+                          ? (enabled ? color : Colors.grey)
+                          : Theme.of(context).colorScheme.primary,
                     ),
                   ),
                 ],
               ),
             ),
-            Switch(
-              value: enabled,
-              onChanged: onToggle,
-            ),
+            Switch(value: enabled, onChanged: onToggle),
           ],
         ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: quickOffsets.map((mins) {
-            final selected = offsetMinutes == mins;
-            final label = mins >= 60 && mins % 60 == 0
-                ? '${mins ~/ 60} sa kala'
-                : '$mins dk kala';
-            return ChoiceChip(
-              label: Text(
-                label,
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-              ),
-              selected: selected,
-              visualDensity: VisualDensity.compact,
-              onSelected: (_) => onOffsetSelected(mins),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            const Text('10 dk', style: TextStyle(fontSize: 11)),
-            Expanded(
-              child: Slider(
-                value: (offsetMinutes ?? 30).clamp(10, 180).toDouble(),
-                min: 10,
-                max: 180,
-                divisions: 34, // 5'er dakikalık hassas seçim (3 saate kadar)
-                label: '${offsetMinutes ?? 30} dk önce',
-                onChanged: (val) => onOffsetSelected(val.round()),
-              ),
-            ),
-            const Text('3 sa', style: TextStyle(fontSize: 11)),
-          ],
-        ),
-      ],
+      ),
     );
   }
 }

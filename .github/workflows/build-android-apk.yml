@@ -24,9 +24,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Flutter kur
+      - name: Flutter 3.50.4 kur
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: "3.50.4"
           channel: stable
           cache: true
 
@@ -42,57 +43,63 @@ jobs:
             rm -f test/widget_test.dart
           fi
 
-      - name: Core library desugaring etkinleştir (flutter_local_notifications)
+      - name: Android Gradle yapılandırmasını yamala (desugaring, sıkıştırma, imza)
+        run: python3 tool/patch_android.py
+
+      - name: Kalıcı release imza anahtarını hazırla
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VARDIYAM_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.VARDIYAM_KEYSTORE_PASSWORD }}
         run: |
-          python3 - <<'PY'
-          import os
-          kts = "android/app/build.gradle.kts"
-          groovy = "android/app/build.gradle"
-          if os.path.exists(kts):
-              s = open(kts, "r", encoding="utf-8").read()
-              if "isCoreLibraryDesugaringEnabled" not in s:
-                  s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
-              if "desugar_jdk_libs" not in s:
-                  if "dependencies {" in s:
-                      s = s.replace("dependencies {", 'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")', 1)
-                  else:
-                      s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
-              open(kts, "w", encoding="utf-8").write(s)
-              print("Patched", kts)
-          elif os.path.exists(groovy):
-              s = open(groovy, "r", encoding="utf-8").read()
-              if "coreLibraryDesugaringEnabled" not in s:
-                  s = s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1)
-              if "desugar_jdk_libs" not in s:
-                  if "dependencies {" in s:
-                      s = s.replace("dependencies {", "dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'", 1)
-                  else:
-                      s += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
-              open(groovy, "w", encoding="utf-8").write(s)
-              print("Patched", groovy)
-          PY
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::VARDIYAM_KEYSTORE_BASE64 veya VARDIYAM_KEYSTORE_PASSWORD secret tanımlı değil!"
+            exit 1
+          fi
+          KS_PATH="$RUNNER_TEMP/vardiyam-release.p12"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+          ALIAS=$(keytool -list -v -keystore "$KS_PATH" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" | grep -m1 "Alias name:" | sed 's/Alias name: //')
+          if [ -z "$ALIAS" ]; then
+            echo "::error::Keystore içinde alias bulunamadı!"
+            exit 1
+          fi
+          echo "VARDIYAM_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+          echo "VARDIYAM_KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+          echo "VARDIYAM_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Bağımlılıkları yükle
         run: flutter pub get
 
-      - name: Birim testlerini çalıştır
+      - name: Testleri çalıştır
         run: flutter test
 
-      - name: Release APK derle
-        run: flutter build apk --release
+      - name: Release APK derle (ABI bazlı)
+        run: flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
 
-      - name: APK dosyasını yeniden adlandır
-        run: cp build/app/outputs/flutter-apk/app-release.apk Vardiyam.apk
+      - name: APK dosyalarını hazırla ve boyutları listele
+        run: |
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk Vardiyam.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk Vardiyam-armv7.apk
+          ls -lh Vardiyam.apk Vardiyam-armv7.apk
 
-      - name: APK'yı Workflow Artifact olarak yükle
+      - name: APK imzasını doğrula
+        run: |
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs Vardiyam.apk
+
+      - name: APK dosyalarını Workflow Artifact olarak yükle
         uses: actions/upload-artifact@v4
         with:
-          name: Vardiyam-APK
-          path: Vardiyam.apk
+          name: Vardiyam-APKs
+          path: |
+            Vardiyam.apk
+            Vardiyam-armv7.apk
 
       - name: GitHub Release yayınla (v* etiketinde)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: Vardiyam.apk
-          generate_release_notes: true
+          files: |
+            Vardiyam.apk
+            Vardiyam-armv7.apk
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: false

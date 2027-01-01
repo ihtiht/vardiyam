@@ -11,26 +11,27 @@ enum ShiftGroup {
   String get fullName => '$name Vardiyası';
 }
 
+/// 4 günlük döngünün fazları.
+/// day: gündüz nöbeti, night: gece nöbeti,
+/// rest1: gece nöbetinden sonraki 1. istirahat, rest2: 2. istirahat.
 enum ShiftPhase {
-  day, // 0: Gündüz (08:00 - 20:00)
-  night, // 1: Gece (20:00 - 08:00)
-  postNight, // 2: Gece Çıkışı (sabah 08:00 çıkış)
-  off; // 3: Tam Tatil
-
-  int get indexValue => index;
+  day,
+  night,
+  rest1,
+  rest2;
 
   static ShiftPhase fromIndex(int i) => ShiftPhase.values[((i % 4) + 4) % 4];
 
   String get title {
     switch (this) {
       case ShiftPhase.day:
-        return 'Gündüz';
+        return 'Gündüz Nöbeti';
       case ShiftPhase.night:
-        return 'Gece';
-      case ShiftPhase.postNight:
-        return 'Gece Çıkışı';
-      case ShiftPhase.off:
-        return 'Tam Tatil';
+        return 'Gece Nöbeti';
+      case ShiftPhase.rest1:
+        return '1. İstirahat';
+      case ShiftPhase.rest2:
+        return '2. İstirahat';
     }
   }
 
@@ -40,23 +41,23 @@ enum ShiftPhase {
         return 'Gündüz';
       case ShiftPhase.night:
         return 'Gece';
-      case ShiftPhase.postNight:
-        return 'Çıkış';
-      case ShiftPhase.off:
-        return 'Tatil';
+      case ShiftPhase.rest1:
+        return '1. İstirahat';
+      case ShiftPhase.rest2:
+        return '2. İstirahat';
     }
   }
 
-  String get badgeLetter {
+  String get cellLabel {
     switch (this) {
       case ShiftPhase.day:
-        return 'G';
+        return 'Gündüz';
       case ShiftPhase.night:
-        return 'N';
-      case ShiftPhase.postNight:
-        return 'Ç';
-      case ShiftPhase.off:
-        return 'T';
+        return 'Gece';
+      case ShiftPhase.rest1:
+        return '1.İst';
+      case ShiftPhase.rest2:
+        return '2.İst';
     }
   }
 
@@ -66,10 +67,10 @@ enum ShiftPhase {
         return ShiftPalette.day;
       case ShiftPhase.night:
         return ShiftPalette.night;
-      case ShiftPhase.postNight:
-        return ShiftPalette.postNight;
-      case ShiftPhase.off:
-        return ShiftPalette.off;
+      case ShiftPhase.rest1:
+        return ShiftPalette.rest1;
+      case ShiftPhase.rest2:
+        return ShiftPalette.rest2;
     }
   }
 
@@ -79,9 +80,9 @@ enum ShiftPhase {
         return Icons.wb_sunny_rounded;
       case ShiftPhase.night:
         return Icons.nights_stay_rounded;
-      case ShiftPhase.postNight:
+      case ShiftPhase.rest1:
         return Icons.bedtime_outlined;
-      case ShiftPhase.off:
+      case ShiftPhase.rest2:
         return Icons.weekend_rounded;
     }
   }
@@ -89,152 +90,122 @@ enum ShiftPhase {
   bool get isWorking => this == ShiftPhase.day || this == ShiftPhase.night;
 }
 
-enum DayOverrideType {
-  none,
-  swap,
-  annualLeave,
-  sickLeave,
-  overtime,
-  adminLeave;
+/// Tek seferde kaydedilen çok günlük izin.
+class Leave {
+  final String id;
+  final DateTime start; // yalnızca tarih (UTC gece yarısı)
+  final int days;
+  final String note;
 
-  String get label {
-    switch (this) {
-      case DayOverrideType.none:
-        return 'Normal Döngü';
-      case DayOverrideType.swap:
-        return 'Takas / Değişim';
-      case DayOverrideType.annualLeave:
-        return 'Yıllık İzin';
-      case DayOverrideType.sickLeave:
-        return 'Rapor';
-      case DayOverrideType.overtime:
-        return 'Fazla Mesai';
-      case DayOverrideType.adminLeave:
-        return 'İdari İzin';
+  const Leave({
+    required this.id,
+    required this.start,
+    required this.days,
+    this.note = '',
+  });
+
+  /// Son izin günü (dahil).
+  DateTime get endDate => start.add(Duration(days: days - 1));
+
+  bool containsDate(DateTime d) {
+    final x = DateTime.utc(d.year, d.month, d.day);
+    return !x.isBefore(start) && !x.isAfter(endDate);
+  }
+
+  bool overlaps(DateTime otherStart, int otherDays) {
+    final otherEnd = otherStart.add(Duration(days: otherDays - 1));
+    return !otherStart.isAfter(endDate) && !otherEnd.isBefore(start);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'start': '${start.year}-${start.month}-${start.day}',
+        'days': days,
+        'note': note,
+      };
+
+  static Leave? tryFromJson(dynamic raw) {
+    try {
+      final m = raw as Map<String, dynamic>;
+      final parts = (m['start'] as String).split('-').map(int.parse).toList();
+      return Leave(
+        id: m['id'] as String,
+        start: DateTime.utc(parts[0], parts[1], parts[2]),
+        days: m['days'] as int,
+        note: (m['note'] as String?) ?? '',
+      );
+    } catch (_) {
+      return null;
     }
   }
 }
 
-class DayNote {
-  final DayOverrideType type;
-  final String note;
-
-  const DayNote({this.type = DayOverrideType.none, this.note = ''});
-
-  bool get isEmpty => type == DayOverrideType.none && note.trim().isEmpty;
-
-  Map<String, dynamic> toJson() => {
-        'type': type.name,
-        'note': note,
-      };
-
-  factory DayNote.fromJson(Map<String, dynamic> json) {
-    final typeName = json['type'] as String? ?? 'none';
-    final matched = DayOverrideType.values.firstWhere(
-      (e) => e.name == typeName,
-      orElse: () => DayOverrideType.none,
-    );
-    return DayNote(
-      type: matched,
-      note: json['note'] as String? ?? '',
-    );
-  }
-}
-
-class AlarmPreferences {
-  final bool dayAlarmEnabled;
-  final int? dayOffsetMinutes; // null = henüz seçilmedi
-  final bool nightAlarmEnabled;
-  final int? nightOffsetMinutes; // null = henüz seçilmedi
-
-  const AlarmPreferences({
-    this.dayAlarmEnabled = false,
-    this.dayOffsetMinutes,
-    this.nightAlarmEnabled = false,
-    this.nightOffsetMinutes,
-  });
-
-  AlarmPreferences copyWith({
-    bool? dayAlarmEnabled,
-    int? dayOffsetMinutes,
-    bool clearDayOffset = false,
-    bool? nightAlarmEnabled,
-    int? nightOffsetMinutes,
-    bool clearNightOffset = false,
-  }) {
-    return AlarmPreferences(
-      dayAlarmEnabled: dayAlarmEnabled ?? this.dayAlarmEnabled,
-      dayOffsetMinutes:
-          clearDayOffset ? null : (dayOffsetMinutes ?? this.dayOffsetMinutes),
-      nightAlarmEnabled: nightAlarmEnabled ?? this.nightAlarmEnabled,
-      nightOffsetMinutes: clearNightOffset
-          ? null
-          : (nightOffsetMinutes ?? this.nightOffsetMinutes),
-    );
-  }
-
-  Map<String, dynamic> toJson() => {
-        'dayAlarmEnabled': dayAlarmEnabled,
-        'dayOffsetMinutes': dayOffsetMinutes,
-        'nightAlarmEnabled': nightAlarmEnabled,
-        'nightOffsetMinutes': nightOffsetMinutes,
-      };
-
-  factory AlarmPreferences.fromJson(Map<String, dynamic> json) {
-    return AlarmPreferences(
-      dayAlarmEnabled: json['dayAlarmEnabled'] as bool? ?? false,
-      dayOffsetMinutes: json['dayOffsetMinutes'] as int?,
-      nightAlarmEnabled: json['nightAlarmEnabled'] as bool? ?? false,
-      nightOffsetMinutes: json['nightOffsetMinutes'] as int?,
-    );
-  }
-}
-
 class AppSettings {
-  final ShiftGroup myShift;
-  final int dayStartMinutes; // ör: 8 * 60 = 480 (08:00)
-  final int nightStartMinutes; // ör: 20 * 60 = 1200 (20:00)
+  final ShiftGroup? myShift;
+  final int dayStartMinutes; // gündüz nöbeti başlangıcı (varsayılan 08:00)
   final ThemeMode themeMode;
-  final AlarmPreferences alarm;
+  final int? dayAlarmMinutes; // gün içindeki saat (dakika), null = seçilmedi
+  final bool dayAlarmEnabled;
+  final int? nightAlarmMinutes;
+  final bool nightAlarmEnabled;
 
   const AppSettings({
-    this.myShift = ShiftGroup.C,
+    this.myShift,
     this.dayStartMinutes = 8 * 60,
-    this.nightStartMinutes = 20 * 60,
     this.themeMode = ThemeMode.dark,
-    this.alarm = const AlarmPreferences(),
+    this.dayAlarmMinutes,
+    this.dayAlarmEnabled = false,
+    this.nightAlarmMinutes,
+    this.nightAlarmEnabled = false,
   });
+
+  /// Gece nöbeti başlangıcı = gündüz başlangıcı + 12 saat.
+  int get nightStartMinutes => (dayStartMinutes + 720) % 1440;
 
   AppSettings copyWith({
     ShiftGroup? myShift,
     int? dayStartMinutes,
-    int? nightStartMinutes,
     ThemeMode? themeMode,
-    AlarmPreferences? alarm,
+    int? dayAlarmMinutes,
+    bool clearDayAlarmMinutes = false,
+    bool? dayAlarmEnabled,
+    int? nightAlarmMinutes,
+    bool clearNightAlarmMinutes = false,
+    bool? nightAlarmEnabled,
   }) {
     return AppSettings(
       myShift: myShift ?? this.myShift,
       dayStartMinutes: dayStartMinutes ?? this.dayStartMinutes,
-      nightStartMinutes: nightStartMinutes ?? this.nightStartMinutes,
       themeMode: themeMode ?? this.themeMode,
-      alarm: alarm ?? this.alarm,
+      dayAlarmMinutes: clearDayAlarmMinutes
+          ? null
+          : (dayAlarmMinutes ?? this.dayAlarmMinutes),
+      dayAlarmEnabled: dayAlarmEnabled ?? this.dayAlarmEnabled,
+      nightAlarmMinutes: clearNightAlarmMinutes
+          ? null
+          : (nightAlarmMinutes ?? this.nightAlarmMinutes),
+      nightAlarmEnabled: nightAlarmEnabled ?? this.nightAlarmEnabled,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'myShift': myShift.name,
+        'myShift': myShift?.name,
         'dayStartMinutes': dayStartMinutes,
-        'nightStartMinutes': nightStartMinutes,
         'themeMode': themeMode.name,
-        'alarm': alarm.toJson(),
+        'dayAlarmMinutes': dayAlarmMinutes,
+        'dayAlarmEnabled': dayAlarmEnabled,
+        'nightAlarmMinutes': nightAlarmMinutes,
+        'nightAlarmEnabled': nightAlarmEnabled,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
-    final shiftName = json['myShift'] as String? ?? 'C';
-    final shift = ShiftGroup.values.firstWhere(
-      (e) => e.name == shiftName,
-      orElse: () => ShiftGroup.C,
-    );
+    ShiftGroup? shift;
+    final shiftName = json['myShift'] as String?;
+    if (shiftName != null) {
+      for (final g in ShiftGroup.values) {
+        if (g.name == shiftName) shift = g;
+      }
+    }
     final themeName = json['themeMode'] as String? ?? 'dark';
     final theme = ThemeMode.values.firstWhere(
       (e) => e.name == themeName,
@@ -243,11 +214,11 @@ class AppSettings {
     return AppSettings(
       myShift: shift,
       dayStartMinutes: json['dayStartMinutes'] as int? ?? 8 * 60,
-      nightStartMinutes: json['nightStartMinutes'] as int? ?? 20 * 60,
       themeMode: theme,
-      alarm: json['alarm'] is Map<String, dynamic>
-          ? AlarmPreferences.fromJson(json['alarm'] as Map<String, dynamic>)
-          : const AlarmPreferences(),
+      dayAlarmMinutes: json['dayAlarmMinutes'] as int?,
+      dayAlarmEnabled: json['dayAlarmEnabled'] as bool? ?? false,
+      nightAlarmMinutes: json['nightAlarmMinutes'] as int?,
+      nightAlarmEnabled: json['nightAlarmEnabled'] as bool? ?? false,
     );
   }
 }

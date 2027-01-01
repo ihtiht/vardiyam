@@ -1,16 +1,35 @@
+import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/app_theme.dart';
 import 'screens/calendar_screen.dart';
 import 'screens/home_screen.dart';
-import 'screens/planner_screen.dart';
+import 'screens/leaves_screen.dart';
+import 'screens/onboarding_screen.dart';
 import 'screens/settings_screen.dart';
 import 'state/app_controller.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    debugPrint('FlutterError: ${details.exceptionAsString()}');
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('PlatformError: $error');
+    return true;
+  };
+
   final controller = AppController();
-  await controller.init();
+  await controller.load();
+
   runApp(VardiyamApp(controller: controller));
+
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(controller.syncAlarms());
+  });
 }
 
 class VardiyamApp extends StatelessWidget {
@@ -23,13 +42,23 @@ class VardiyamApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final hasShift = controller.settings.myShift != null;
         return MaterialApp(
           title: 'Vardiyam',
           debugShowCheckedModeBanner: false,
+          locale: const Locale('tr', 'TR'),
+          supportedLocales: const [Locale('tr', 'TR')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: controller.settings.themeMode,
-          home: _MainShell(controller: controller),
+          home: hasShift
+              ? _MainShell(controller: controller)
+              : OnboardingScreen(controller: controller),
         );
       },
     );
@@ -50,16 +79,10 @@ class _MainShellState extends State<_MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.controller.loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
-    }
-
     final screens = [
       HomeScreen(controller: widget.controller),
       CalendarScreen(controller: widget.controller),
-      PlannerScreen(controller: widget.controller),
+      LeavesScreen(controller: widget.controller),
       SettingsScreen(controller: widget.controller),
     ];
 
@@ -70,8 +93,8 @@ class _MainShellState extends State<_MainShell> {
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard_rounded),
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home_rounded),
             label: 'Ana Sayfa',
           ),
           NavigationDestination(
@@ -80,14 +103,14 @@ class _MainShellState extends State<_MainShell> {
             label: 'Takvim',
           ),
           NavigationDestination(
-            icon: Icon(Icons.search_rounded),
-            selectedIcon: Icon(Icons.saved_search_rounded),
-            label: 'Sorgula',
+            icon: Icon(Icons.beach_access_outlined),
+            selectedIcon: Icon(Icons.beach_access_rounded),
+            label: 'İzinler',
           ),
           NavigationDestination(
-            icon: Icon(Icons.alarm_outlined),
-            selectedIcon: Icon(Icons.alarm_rounded),
-            label: 'Alarm & Ayar',
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings_rounded),
+            label: 'Ayarlar',
           ),
         ],
       ),

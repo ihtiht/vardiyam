@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/app_theme.dart';
 import '../core/date_utils_tr.dart';
 import '../core/holidays_tr.dart';
 import '../core/shift_engine.dart';
@@ -12,23 +13,73 @@ class HomeScreen extends StatelessWidget {
 
   const HomeScreen({super.key, required this.controller});
 
+  Color _statusColor(StatusKind kind) {
+    switch (kind) {
+      case StatusKind.onLeave:
+        return ShiftPalette.leave;
+      case StatusKind.onDutyDay:
+        return ShiftPalette.day;
+      case StatusKind.onDutyNight:
+        return ShiftPalette.night;
+      case StatusKind.araIstirahat:
+        return ShiftPalette.rest1;
+      case StatusKind.rest1:
+        return ShiftPalette.rest1;
+      case StatusKind.rest2:
+        return ShiftPalette.rest2;
+    }
+  }
+
+  IconData _statusIcon(StatusKind kind) {
+    switch (kind) {
+      case StatusKind.onLeave:
+        return Icons.beach_access_rounded;
+      case StatusKind.onDutyDay:
+        return Icons.wb_sunny_rounded;
+      case StatusKind.onDutyNight:
+        return Icons.nights_stay_rounded;
+      case StatusKind.araIstirahat:
+        return Icons.hourglass_bottom_rounded;
+      case StatusKind.rest1:
+        return Icons.bedtime_outlined;
+      case StatusKind.rest2:
+        return Icons.weekend_rounded;
+    }
+  }
+
+  Leave? _nextUpcomingLeave(DateTime now, List<Leave> leaves) {
+    final todayUtc = DateTime.utc(now.year, now.month, now.day);
+    final limitUtc = todayUtc.add(const Duration(days: 30));
+    for (final l in leaves) {
+      if (l.start.isAfter(todayUtc) && !l.start.isAfter(limitUtc)) {
+        return l;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = controller.settings;
+    final myShift = settings.myShift ?? ShiftGroup.C;
+    final leaves = controller.leaves;
     final now = DateTime.now();
-    final todayPhase = ShiftEngine.phaseFor(settings.myShift, now);
-    final allToday = ShiftEngine.allShiftsForDate(now);
+
+    final status = ShiftEngine.currentStatus(myShift, now, settings, leaves);
+    final statusColor = _statusColor(status.kind);
+    final statusIcon = _statusIcon(status.kind);
     final todayHoliday = TurkishHolidays.forDate(now);
+
     final nextShift =
-        ShiftEngine.nextWorkingShift(settings.myShift, now, settings);
+        ShiftEngine.nextWorkingShift(myShift, now, settings, leaves);
     final remaining = nextShift.startLocal.difference(now);
-    final monthSummary =
-        ShiftEngine.summaryForMonth(settings.myShift, now.year, now.month);
-    final alarmPref = settings.alarm;
-    final hasAnyAlarm =
-        (alarmPref.dayAlarmEnabled && alarmPref.dayOffsetMinutes != null) ||
-            (alarmPref.nightAlarmEnabled &&
-                alarmPref.nightOffsetMinutes != null);
+    final nextTime = DateUtilsTr.formatTime(
+      nextShift.startLocal.hour * 60 + nextShift.startLocal.minute,
+    );
+    final nextLabelPrefix =
+        status.kind == StatusKind.onLeave ? 'İşe dönüş' : 'Sonraki nöbet';
+
+    final upcomingLeave = _nextUpcomingLeave(now, leaves);
 
     return Scaffold(
       appBar: AppBar(
@@ -38,47 +89,26 @@ class HomeScreen extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
               child: Image.asset(
                 'assets/icon/app_icon.png',
-                width: 34,
-                height: 34,
+                width: 32,
+                height: 32,
                 fit: BoxFit.cover,
               ),
             ),
             const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Vardiyam',
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
-                ),
-                Text(
-                  DateUtilsTr.formatLong(now),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: Theme.of(context)
-                        .colorScheme
-                        .onSurface
-                        .withOpacity(0.65),
-                  ),
-                ),
-              ],
+            const Text(
+              'Vardiyam',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
             ),
           ],
         ),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 14),
             child: Chip(
-              avatar: Icon(
-                hasAnyAlarm
-                    ? Icons.alarm_on_rounded
-                    : Icons.alarm_off_rounded,
-                size: 16,
-                color: hasAnyAlarm ? const Color(0xFF10B981) : Colors.grey,
-              ),
               label: Text(
-                hasAnyAlarm ? 'Alarm Açık' : 'Alarm Kapalı',
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                myShift.fullName,
+                style:
+                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
               ),
               visualDensity: VisualDensity.compact,
             ),
@@ -88,14 +118,7 @@ class HomeScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          // Hızlı vardiya seçici
-          ShiftGroupSelector(
-            selected: settings.myShift,
-            onChanged: controller.setMyShift,
-          ),
-          const SizedBox(height: 16),
-
-          // Bugünkü Durum Ana Kartı
+          // Ana Durum Kartı
           InkWell(
             onTap: () => showDayDetailSheet(
               context,
@@ -108,15 +131,15 @@ class HomeScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: [
-                    todayPhase.color.withOpacity(0.26),
-                    todayPhase.color.withOpacity(0.08),
+                    statusColor.withOpacity(0.26),
+                    statusColor.withOpacity(0.08),
                   ],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
                 borderRadius: BorderRadius.circular(22),
                 border: Border.all(
-                  color: todayPhase.color.withOpacity(0.55),
+                  color: statusColor.withOpacity(0.55),
                   width: 1.4,
                 ),
               ),
@@ -125,33 +148,34 @@ class HomeScreen extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Text(
-                        'BUGÜN • ${settings.myShift.fullName.toUpperCase()}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.7,
-                          color: todayPhase.color,
+                      Expanded(
+                        child: Text(
+                          DateUtilsTr.formatLong(now).toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: statusColor,
+                          ),
                         ),
                       ),
-                      const Spacer(),
-                      Icon(todayPhase.icon, color: todayPhase.color, size: 28),
+                      Icon(statusIcon, color: statusColor, size: 28),
                     ],
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    todayPhase.title,
+                    status.title,
                     style: const TextStyle(
-                      fontSize: 32,
+                      fontSize: 28,
                       fontWeight: FontWeight.w900,
-                      height: 1.05,
+                      height: 1.1,
                     ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    ShiftEngine.hoursText(todayPhase, settings),
+                    status.subtitle,
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: 14.5,
                       fontWeight: FontWeight.w600,
                       color: Theme.of(context)
                           .colorScheme
@@ -163,15 +187,13 @@ class HomeScreen extends StatelessWidget {
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
+                          horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: Colors.redAccent.withOpacity(0.18),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '🇹🇷 ${todayHoliday.name}',
+                        todayHoliday.name,
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -183,9 +205,7 @@ class HomeScreen extends StatelessWidget {
                   const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
+                        horizontal: 12, vertical: 11),
                     decoration: BoxDecoration(
                       color: Colors.black.withOpacity(0.18),
                       borderRadius: BorderRadius.circular(14),
@@ -200,19 +220,19 @@ class HomeScreen extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Sonraki nöbet: ${DateUtilsTr.formatShort(nextShift.date)} • ${nextShift.phase.title} '
-                            '(${DateUtilsTr.formatTime(nextShift.startLocal.hour * 60 + nextShift.startLocal.minute)})',
+                            '$nextLabelPrefix: ${DateUtilsTr.formatDayMonth(nextShift.date)} ${DateUtilsTr.weekdays[nextShift.date.weekday - 1]} • $nextTime ${nextShift.phase.shortTitle}',
                             style: const TextStyle(
                               fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
                         ),
+                        const SizedBox(width: 6),
                         Text(
                           DateUtilsTr.formatDurationRemaining(remaining),
                           style: TextStyle(
                             fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w900,
                             color: nextShift.phase.color,
                           ),
                         ),
@@ -224,58 +244,16 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
 
-          const SizedBox(height: 18),
-          const Text(
-            'Bugün Tüm Vardiyalar',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: ShiftPhase.values.map((phase) {
-              final group = allToday.entries
-                  .firstWhere((e) => e.value == phase)
-                  .key;
-              final isMine = group == settings.myShift;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: phase == ShiftPhase.off ? 0 : 8,
-                  ),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    decoration: BoxDecoration(
-                      color: phase.color.withOpacity(isMine ? 0.2 : 0.08),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: phase.color.withOpacity(isMine ? 0.8 : 0.28),
-                        width: isMine ? 1.6 : 1,
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        Text(
-                          group.label,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                            color: phase.color,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          phase.shortTitle,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
+          // Yaklaşan İzin Kartı (30 gün içinde)
+          if (upcomingLeave != null) ...[
+            const SizedBox(height: 14),
+            _UpcomingLeaveCard(
+              leave: upcomingLeave,
+              myShift: myShift,
+              settings: settings,
+              leaves: leaves,
+            ),
+          ],
 
           const SizedBox(height: 20),
           const Text(
@@ -288,9 +266,11 @@ class HomeScreen extends StatelessWidget {
               children: List.generate(7, (i) {
                 final d = DateTime(now.year, now.month, now.day)
                     .add(Duration(days: i));
-                final p = ShiftEngine.phaseFor(settings.myShift, d);
+                final onLeave = ShiftEngine.isOnLeave(d, leaves);
+                final p = ShiftEngine.phaseFor(myShift, d);
                 final h = TurkishHolidays.forDate(d);
-                final note = controller.noteForDate(d);
+                final badgeColor = onLeave ? ShiftPalette.leave : p.color;
+
                 return Column(
                   children: [
                     ListTile(
@@ -304,7 +284,7 @@ class HomeScreen extends StatelessWidget {
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: p.color.withOpacity(0.16),
+                          color: badgeColor.withOpacity(0.16),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         alignment: Alignment.center,
@@ -313,26 +293,17 @@ class HomeScreen extends StatelessWidget {
                           style: TextStyle(
                             fontWeight: FontWeight.w900,
                             fontSize: 16,
-                            color: p.color,
+                            color: badgeColor,
                           ),
                         ),
                       ),
-                      title: Row(
-                        children: [
-                          Text(
-                            i == 0
-                                ? 'Bugün (${DateUtilsTr.weekdays[d.weekday - 1]})'
-                                : i == 1
-                                    ? 'Yarın (${DateUtilsTr.weekdays[d.weekday - 1]})'
-                                    : DateUtilsTr.formatShort(d),
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          if (!note.isEmpty) ...[
-                            const SizedBox(width: 6),
-                            const Icon(Icons.edit_note_rounded,
-                                size: 17, color: Colors.amber),
-                          ],
-                        ],
+                      title: Text(
+                        i == 0
+                            ? 'Bugün (${DateUtilsTr.weekdays[d.weekday - 1]})'
+                            : i == 1
+                                ? 'Yarın (${DateUtilsTr.weekdays[d.weekday - 1]})'
+                                : DateUtilsTr.formatShort(d),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       subtitle: h != null
                           ? Text(
@@ -344,10 +315,14 @@ class HomeScreen extends StatelessWidget {
                               ),
                             )
                           : Text(
-                              ShiftEngine.hoursText(p, settings),
+                              onLeave
+                                  ? 'İzinli'
+                                  : ShiftEngine.hoursText(p, settings),
                               style: const TextStyle(fontSize: 11.5),
                             ),
-                      trailing: ShiftPhasePill(phase: p, compact: true),
+                      trailing: onLeave
+                          ? const LeavePill(compact: true)
+                          : ShiftPhasePill(phase: p, compact: true),
                     ),
                     if (i < 6) const Divider(height: 1, indent: 68),
                   ],
@@ -355,92 +330,71 @@ class HomeScreen extends StatelessWidget {
               }),
             ),
           ),
-
-          const SizedBox(height: 20),
-          Text(
-            '${DateUtilsTr.months[now.month - 1]} ${now.year} Özeti',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              _StatBox(
-                label: 'Gündüz',
-                value: '${monthSummary.dayCount}',
-                color: ShiftPhase.day.color,
-              ),
-              const SizedBox(width: 8),
-              _StatBox(
-                label: 'Gece',
-                value: '${monthSummary.nightCount}',
-                color: ShiftPhase.night.color,
-              ),
-              const SizedBox(width: 8),
-              _StatBox(
-                label: 'Tam Tatil',
-                value: '${monthSummary.offCount}',
-                color: ShiftPhase.off.color,
-              ),
-              const SizedBox(width: 8),
-              _StatBox(
-                label: 'Toplam Saat',
-                value: '${monthSummary.totalWorkHours}',
-                color: ShiftPhase.postNight.color,
-              ),
-            ],
-          ),
         ],
       ),
     );
   }
 }
 
-class _StatBox extends StatelessWidget {
-  final String label;
-  final String value;
-  final Color color;
+class _UpcomingLeaveCard extends StatelessWidget {
+  final Leave leave;
+  final ShiftGroup myShift;
+  final AppSettings settings;
+  final List<Leave> leaves;
 
-  const _StatBox({
-    required this.label,
-    required this.value,
-    required this.color,
+  const _UpcomingLeaveCard({
+    required this.leave,
+    required this.myShift,
+    required this.settings,
+    required this.leaves,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Theme.of(context).dividerColor),
-        ),
-        child: Column(
-          children: [
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w900,
-                color: color,
-              ),
+    final ret = ShiftEngine.returnToWork(leave, myShift, settings, leaves);
+    final retTime = DateUtilsTr.formatTime(
+      ret.startLocal.hour * 60 + ret.startLocal.minute,
+    );
+    final range = leave.start.month == leave.endDate.month
+        ? '${leave.start.day}–${leave.endDate.day} ${DateUtilsTr.months[leave.start.month - 1]}'
+        : '${DateUtilsTr.formatDayMonth(leave.start)} – ${DateUtilsTr.formatDayMonth(leave.endDate)}';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: ShiftPalette.leave.withOpacity(0.14),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: ShiftPalette.leave.withOpacity(0.45)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.beach_access_rounded,
+              color: ShiftPalette.leave, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$range izin (${leave.days} gün)',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: ShiftPalette.leave,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Dönüş: ${DateUtilsTr.formatDayMonth(ret.date)} ${DateUtilsTr.weekdays[ret.date.weekday - 1]} $retTime ${ret.phase.shortTitle}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: Theme.of(context)
-                    .colorScheme
-                    .onSurface
-                    .withOpacity(0.7),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

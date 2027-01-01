@@ -76,16 +76,21 @@ class UpdateService {
       final htmlUrl = json['html_url'] as String?;
 
       String? apkUrl;
+      String? fallbackApkUrl;
       final assets = json['assets'] as List<dynamic>? ?? [];
       for (final asset in assets) {
         if (asset is Map<String, dynamic>) {
-          final name = (asset['name'] as String? ?? '').toLowerCase();
-          if (name.endsWith('.apk')) {
+          final rawName = (asset['name'] as String? ?? '').trim();
+          final lower = rawName.toLowerCase();
+          if (lower == 'vardiyam.apk') {
             apkUrl = asset['browser_download_url'] as String?;
             break;
+          } else if (lower.endsWith('.apk') && fallbackApkUrl == null) {
+            fallbackApkUrl = asset['browser_download_url'] as String?;
           }
         }
       }
+      apkUrl ??= fallbackApkUrl;
 
       final isNewer = _isVersionNewer(latest, current);
       return UpdateCheckResult(

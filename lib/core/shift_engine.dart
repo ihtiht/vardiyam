@@ -3,25 +3,6 @@ import 'app_config.dart';
 import 'date_utils_tr.dart';
 import 'holidays_tr.dart';
 
-class WeekendOpportunity {
-  final DateTime saturday;
-  final DateTime sunday;
-  final ShiftPhase satPhase;
-  final ShiftPhase sunPhase;
-
-  const WeekendOpportunity({
-    required this.saturday,
-    required this.sunday,
-    required this.satPhase,
-    required this.sunPhase,
-  });
-
-  bool get bothCompletelyOff =>
-      satPhase == ShiftPhase.off && sunPhase == ShiftPhase.off;
-
-  bool get noActiveShift => !satPhase.isWorking && !sunPhase.isWorking;
-}
-
 class NextShiftInfo {
   final DateTime date;
   final ShiftPhase phase;
@@ -34,31 +15,38 @@ class NextShiftInfo {
   });
 }
 
+enum StatusKind { onLeave, onDutyDay, onDutyNight, araIstirahat, rest1, rest2 }
+
+class StatusInfo {
+  final StatusKind kind;
+  final String title;
+  final String subtitle;
+
+  const StatusInfo({
+    required this.kind,
+    required this.title,
+    required this.subtitle,
+  });
+}
+
 class MonthSummary {
   final int dayCount;
   final int nightCount;
-  final int postNightCount;
-  final int offCount;
-  final int holidayWorkCount;
+  final int rest1Count;
+  final int rest2Count;
+  final int leaveCount;
 
   const MonthSummary({
     required this.dayCount,
     required this.nightCount,
-    required this.postNightCount,
-    required this.offCount,
-    required this.holidayWorkCount,
+    required this.rest1Count,
+    required this.rest2Count,
+    required this.leaveCount,
   });
-
-  int get totalShifts => dayCount + nightCount;
-  int get totalWorkHours => totalShifts * 12;
 }
 
-/// 12/24 - 12/48 (4 günlük döngü) hesaplama motoru.
-/// Referans tarih: 1 Ocak 2027
-///   - B: Gündüz (0)
-///   - D: Gece (1)
-///   - C: Gece Çıkışı (2)
-///   - A: Tam Tatil (3)
+/// 12/24 - 12/48 (4 günlük döngü) hesaplama motoru. Saf Dart.
+/// Referans: 1 Ocak 2027 → B: gündüz, D: gece, C: 1. istirahat, A: 2. istirahat.
 class ShiftEngine {
   static const Map<ShiftGroup, int> _baseOffset20270101 = {
     ShiftGroup.A: 3,
@@ -75,14 +63,26 @@ class ShiftEngine {
   }
 
   static Map<ShiftGroup, ShiftPhase> allShiftsForDate(DateTime date) {
-    return {
-      for (final g in ShiftGroup.values) g: phaseFor(g, date),
-    };
+    return {for (final g in ShiftGroup.values) g: phaseFor(g, date)};
   }
 
   static ShiftGroup? shiftForPhase(DateTime date, ShiftPhase phase) {
     for (final g in ShiftGroup.values) {
       if (phaseFor(g, date) == phase) return g;
+    }
+    return null;
+  }
+
+  static bool isOnLeave(DateTime date, List<Leave> leaves) {
+    for (final l in leaves) {
+      if (l.containsDate(date)) return true;
+    }
+    return false;
+  }
+
+  static Leave? leaveOn(DateTime date, List<Leave> leaves) {
+    for (final l in leaves) {
+      if (l.containsDate(date)) return l;
     }
     return null;
   }
@@ -95,44 +95,34 @@ class ShiftEngine {
         return '$dayStart – $nightStart';
       case ShiftPhase.night:
         return '$nightStart – $dayStart';
-      case ShiftPhase.postNight:
-        return '$dayStart çıkış, dinlenme';
-      case ShiftPhase.off:
-        return 'Tüm gün izinli';
+      case ShiftPhase.rest1:
+      case ShiftPhase.rest2:
+        return 'Dinlenme günü';
     }
   }
 
+  static DateTime _startOf(DateTime day, ShiftPhase phase, AppSettings s) {
+    final minutes =
+        phase == ShiftPhase.day ? s.dayStartMinutes : s.nightStartMinutes;
+    return DateTime(day.year, day.month, day.day, minutes ~/ 60, minutes % 60);
+  }
+
+  /// Bir sonraki nöbet (izin günleri atlanır).
   static NextShiftInfo nextWorkingShift(
     ShiftGroup group,
     DateTime nowLocal,
     AppSettings settings,
+    List<Leave> leaves,
   ) {
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 160; i++) {
       final candidate = DateTime(nowLocal.year, nowLocal.month, nowLocal.day)
           .add(Duration(days: i));
+      if (isOnLeave(candidate, leaves)) continue;
       final phase = phaseFor(group, candidate);
-      if (phase == ShiftPhase.day) {
-        final start = DateTime(
-          candidate.year,
-          candidate.month,
-          candidate.day,
-          settings.dayStartMinutes ~/ 60,
-          settings.dayStartMinutes % 60,
-        );
-        if (start.isAfter(nowLocal)) {
-          return NextShiftInfo(date: candidate, phase: phase, startLocal: start);
-        }
-      } else if (phase == ShiftPhase.night) {
-        final start = DateTime(
-          candidate.year,
-          candidate.month,
-          candidate.day,
-          settings.nightStartMinutes ~/ 60,
-          settings.nightStartMinutes % 60,
-        );
-        if (start.isAfter(nowLocal)) {
-          return NextShiftInfo(date: candidate, phase: phase, startLocal: start);
-        }
+      if (!phase.isWorking) continue;
+      final start = _startOf(candidate, phase, settings);
+      if (start.isAfter(nowLocal)) {
+        return NextShiftInfo(date: candidate, phase: phase, startLocal: start);
       }
     }
     final fallback = DateTime(nowLocal.year, nowLocal.month, nowLocal.day + 1);
@@ -143,74 +133,133 @@ class ShiftEngine {
     );
   }
 
-  static List<WeekendOpportunity> upcomingFreeWeekends(
+  /// İzin bittikten sonra işe dönüş (izinden sonraki günün başından itibaren).
+  static NextShiftInfo returnToWork(
+    Leave leave,
     ShiftGroup group,
-    DateTime from, {
-    int monthsAhead = 6,
-  }) {
-    final result = <WeekendOpportunity>[];
-    final start = DateTime.utc(from.year, from.month, from.day);
-    final end = DateTime.utc(from.year, from.month + monthsAhead, from.day);
-
-    var cursor = start;
-    while (cursor.weekday != DateTime.saturday) {
-      cursor = cursor.add(const Duration(days: 1));
-    }
-
-    while (!cursor.isAfter(end)) {
-      final sat = cursor;
-      final sun = cursor.add(const Duration(days: 1));
-      final satPhase = phaseFor(group, sat);
-      final sunPhase = phaseFor(group, sun);
-      if (!satPhase.isWorking && !sunPhase.isWorking) {
-        result.add(WeekendOpportunity(
-          saturday: sat,
-          sunday: sun,
-          satPhase: satPhase,
-          sunPhase: sunPhase,
-        ));
-      }
-      cursor = cursor.add(const Duration(days: 7));
-    }
-    return result;
+    AppSettings settings,
+    List<Leave> leaves,
+  ) {
+    final after = leave.endDate.add(const Duration(days: 1));
+    final from = DateTime(after.year, after.month, after.day);
+    return nextWorkingShift(group, from.subtract(const Duration(minutes: 1)),
+        settings, leaves);
   }
 
-  static MonthSummary summaryForMonth(ShiftGroup group, int year, int month) {
-    final daysInMonth = DateTime.utc(year, month + 1, 0).day;
-    int dayCount = 0;
-    int nightCount = 0;
-    int postNightCount = 0;
-    int offCount = 0;
-    int holidayWorkCount = 0;
+  static StatusInfo currentStatus(
+    ShiftGroup group,
+    DateTime nowLocal,
+    AppSettings settings,
+    List<Leave> leaves,
+  ) {
+    final today = DateTime(nowLocal.year, nowLocal.month, nowLocal.day);
+    final nowMin = nowLocal.hour * 60 + nowLocal.minute;
+    final dayStart = settings.dayStartMinutes;
+    final nightStart = settings.nightStartMinutes;
+    final dayText = DateUtilsTr.formatTime(dayStart);
+    final nightText = DateUtilsTr.formatTime(nightStart);
 
-    for (int d = 1; d <= daysInMonth; d++) {
-      final date = DateTime.utc(year, month, d);
-      final phase = phaseFor(group, date);
-      switch (phase) {
-        case ShiftPhase.day:
-          dayCount++;
-          break;
-        case ShiftPhase.night:
-          nightCount++;
-          break;
-        case ShiftPhase.postNight:
-          postNightCount++;
-          break;
-        case ShiftPhase.off:
-          offCount++;
-          break;
-      }
-      if (phase.isWorking && TurkishHolidays.forDate(date) != null) {
-        holidayWorkCount++;
-      }
+    final leave = leaveOn(today, leaves);
+    if (leave != null) {
+      return const StatusInfo(
+        kind: StatusKind.onLeave,
+        title: 'İzindesin',
+        subtitle: 'Nöbetin yok, iyi dinlenmeler.',
+      );
     }
 
+    final phase = phaseFor(group, today);
+    switch (phase) {
+      case ShiftPhase.day:
+        if (nowMin < dayStart) {
+          return const StatusInfo(
+            kind: StatusKind.rest2,
+            title: '2. İstirahat',
+            subtitle: 'Bugün gündüz nöbetin var.',
+          );
+        }
+        if (nowMin < nightStart) {
+          return StatusInfo(
+            kind: StatusKind.onDutyDay,
+            title: 'Gündüz nöbetindesin',
+            subtitle: '$dayText – $nightText',
+          );
+        }
+        return StatusInfo(
+          kind: StatusKind.araIstirahat,
+          title: 'Ara İstirahat',
+          subtitle: 'Yarın gece $nightText\'de nöbete geliyorsun.',
+        );
+      case ShiftPhase.night:
+        if (nowMin < nightStart) {
+          return StatusInfo(
+            kind: StatusKind.araIstirahat,
+            title: 'Ara İstirahat',
+            subtitle: 'Bu gece $nightText\'de nöbete geliyorsun.',
+          );
+        }
+        return StatusInfo(
+          kind: StatusKind.onDutyNight,
+          title: 'Gece nöbetindesin',
+          subtitle: '$nightText – $dayText',
+        );
+      case ShiftPhase.rest1:
+        if (nowMin < dayStart) {
+          return StatusInfo(
+            kind: StatusKind.onDutyNight,
+            title: 'Gece nöbetindesin',
+            subtitle: 'Nöbet $dayText\'de bitiyor.',
+          );
+        }
+        return const StatusInfo(
+          kind: StatusKind.rest1,
+          title: '1. İstirahat',
+          subtitle: 'Nöbetten çıktın, dinlen.',
+        );
+      case ShiftPhase.rest2:
+        return const StatusInfo(
+          kind: StatusKind.rest2,
+          title: '2. İstirahat',
+          subtitle: 'Bugün tam dinlenme günü.',
+        );
+    }
+  }
+
+  static MonthSummary summaryForMonth(
+    ShiftGroup group,
+    int year,
+    int month,
+    List<Leave> leaves,
+  ) {
+    final daysInMonth = DateTime.utc(year, month + 1, 0).day;
+    int d1 = 0, n1 = 0, r1 = 0, r2 = 0, lv = 0;
+    for (int d = 1; d <= daysInMonth; d++) {
+      final date = DateTime.utc(year, month, d);
+      if (isOnLeave(date, leaves)) {
+        lv++;
+        continue;
+      }
+      switch (phaseFor(group, date)) {
+        case ShiftPhase.day:
+          d1++;
+          break;
+        case ShiftPhase.night:
+          n1++;
+          break;
+        case ShiftPhase.rest1:
+          r1++;
+          break;
+        case ShiftPhase.rest2:
+          r2++;
+          break;
+      }
+    }
     return MonthSummary(
-      dayCount: dayCount,
-      nightCount: nightCount,
-      postNightCount: postNightCount,
-      offCount: offCount,
-      holidayWorkCount: holidayWorkCount,
+      dayCount: d1,
+      nightCount: n1,
+      rest1Count: r1,
+      rest2Count: r2,
+      leaveCount: lv,
     );
   }
 
@@ -219,11 +268,10 @@ class ShiftEngine {
     int year,
     int month,
     AppSettings settings,
+    List<Leave> leaves,
   ) {
     final buf = StringBuffer();
-    buf.writeln(
-      '📅 ${DateUtilsTr.months[month - 1]} $year — ${group.fullName} Planı (12/24–12/48)',
-    );
+    buf.writeln('📅 ${DateUtilsTr.months[month - 1]} $year — ${group.fullName}');
     buf.writeln(
       '⏰ Gündüz: ${DateUtilsTr.formatTime(settings.dayStartMinutes)}-${DateUtilsTr.formatTime(settings.nightStartMinutes)} | '
       'Gece: ${DateUtilsTr.formatTime(settings.nightStartMinutes)}-${DateUtilsTr.formatTime(settings.dayStartMinutes)}',
@@ -232,17 +280,21 @@ class ShiftEngine {
     final daysInMonth = DateTime.utc(year, month + 1, 0).day;
     for (int d = 1; d <= daysInMonth; d++) {
       final date = DateTime.utc(year, month, d);
-      final phase = phaseFor(group, date);
       final holiday = TurkishHolidays.forDate(date);
-      final emoji = switch (phase) {
-        ShiftPhase.day => '🟡',
-        ShiftPhase.night => '🔵',
-        ShiftPhase.postNight => '🩵',
-        ShiftPhase.off => '🟢',
-      };
       final dayStr = d.toString().padLeft(2, '0');
       final wd = DateUtilsTr.weekdaysShort[date.weekday - 1];
       final hStr = holiday != null ? ' • ${holiday.name}' : '';
+      if (isOnLeave(date, leaves)) {
+        buf.writeln('$dayStr $wd: 🟣 İzin$hStr');
+        continue;
+      }
+      final phase = phaseFor(group, date);
+      final emoji = switch (phase) {
+        ShiftPhase.day => '🟡',
+        ShiftPhase.night => '🔵',
+        ShiftPhase.rest1 => '🩵',
+        ShiftPhase.rest2 => '🟢',
+      };
       buf.writeln('$dayStr $wd: $emoji ${phase.title}$hStr');
     }
     buf.writeln('────────────────────');

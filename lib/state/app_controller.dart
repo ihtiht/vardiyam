@@ -1,83 +1,124 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import '../core/date_utils_tr.dart';
 import '../models/shift_models.dart';
 import '../services/alarm_service.dart';
 import '../services/storage_service.dart';
 
 class AppController extends ChangeNotifier {
+  final bool enableAlarms;
   final StorageService _storage = StorageService();
 
+  AppController({this.enableAlarms = true});
+
   AppSettings _settings = const AppSettings();
-  Map<String, DayNote> _notes = {};
-  bool _loading = true;
+  List<Leave> _leaves = [];
+  bool _loaded = false;
   AlarmScheduleSummary? _lastAlarmSummary;
+  AlarmPermissionState? _permissionState;
 
   AppSettings get settings => _settings;
-  Map<String, DayNote> get notes => _notes;
-  bool get loading => _loading;
+  List<Leave> get leaves => List.unmodifiable(_leaves);
+  bool get loaded => _loaded;
   AlarmScheduleSummary? get lastAlarmSummary => _lastAlarmSummary;
+  AlarmPermissionState? get permissionState => _permissionState;
 
-  Future<void> init() async {
-    _settings = await _storage.loadSettings();
-    _notes = await _storage.loadNotes();
-    _loading = false;
+  /// Yalnızca yerel tercihleri yükler. Asla hata fırlatmaz ve takılmaz.
+  Future<void> load() async {
+    try {
+      _settings = await _storage
+          .loadSettings()
+          .timeout(const Duration(seconds: 3), onTimeout: () => const AppSettings());
+      _leaves = await _storage
+          .loadLeaves()
+          .timeout(const Duration(seconds: 3), onTimeout: () => <Leave>[]);
+    } catch (_) {}
+    _loaded = true;
     notifyListeners();
+  }
 
-    if (AlarmService.isNativeAlarmSupported) {
-      _lastAlarmSummary = await AlarmService.rescheduleAll(_settings);
+  /// Alarmları arka planda yeniden kurar. Asla hata fırlatmaz.
+  Future<void> syncAlarms() async {
+    if (!enableAlarms || !AlarmService.isSupported) return;
+    try {
+      final summary = await AlarmService.rescheduleAll(_settings, _leaves)
+          .timeout(const Duration(seconds: 20));
+      _lastAlarmSummary = summary;
+      _permissionState = await AlarmService.permissionState()
+          .timeout(const Duration(seconds: 5));
       notifyListeners();
-    }
+    } catch (_) {}
   }
 
-  DayNote noteForDate(DateTime d) {
-    return _notes[DateUtilsTr.dateKey(d)] ?? const DayNote();
+  Future<void> refreshPermissionState() async {
+    if (!enableAlarms || !AlarmService.isSupported) return;
+    try {
+      _permissionState = await AlarmService.permissionState()
+          .timeout(const Duration(seconds: 5));
+      notifyListeners();
+    } catch (_) {}
   }
 
-  Future<void> setMyShift(ShiftGroup shift) async {
-    _settings = _settings.copyWith(myShift: shift);
-    await _storage.saveSettings(_settings);
-    _lastAlarmSummary = await AlarmService.rescheduleAll(_settings);
+  Future<void> _commitSettings(AppSettings s, {bool resync = true}) async {
+    _settings = s;
     notifyListeners();
+    await _storage.saveSettings(_settings);
+    if (resync) unawaited(syncAlarms());
   }
 
-  Future<void> setShiftTimes({
-    required int dayStartMinutes,
-    required int nightStartMinutes,
-  }) async {
-    _settings = _settings.copyWith(
-      dayStartMinutes: dayStartMinutes,
-      nightStartMinutes: nightStartMinutes,
+  Future<void> setMyShift(ShiftGroup shift) =>
+      _commitSettings(_settings.copyWith(myShift: shift));
+
+  Future<void> setDayStart(int minutes) =>
+      _commitSettings(_settings.copyWith(dayStartMinutes: minutes));
+
+  Future<void> setTheme(ThemeMode mode) =>
+      _commitSettings(_settings.copyWith(themeMode: mode), resync: false);
+
+  Future<void> setDayAlarm(int? minutes, bool enabled) async {
+    if (enabled && enableAlarms) {
+      unawaited(AlarmService.requestNotificationPermission());
+    }
+    await _commitSettings(_settings.copyWith(
+      dayAlarmMinutes: minutes,
+      clearDayAlarmMinutes: minutes == null,
+      dayAlarmEnabled: enabled,
+    ));
+  }
+
+  Future<void> setNightAlarm(int? minutes, bool enabled) async {
+    if (enabled && enableAlarms) {
+      unawaited(AlarmService.requestNotificationPermission());
+    }
+    await _commitSettings(_settings.copyWith(
+      nightAlarmMinutes: minutes,
+      clearNightAlarmMinutes: minutes == null,
+      nightAlarmEnabled: enabled,
+    ));
+  }
+
+  /// Çakışan izin varsa false döner.
+  Future<bool> addLeave(DateTime start, int days, String note) async {
+    final s = DateTime.utc(start.year, start.month, start.day);
+    for (final l in _leaves) {
+      if (l.overlaps(s, days)) return false;
+    }
+    final leave = Leave(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      start: s,
+      days: days,
+      note: note.trim(),
     );
-    await _storage.saveSettings(_settings);
-    _lastAlarmSummary = await AlarmService.rescheduleAll(_settings);
+    _leaves = [..._leaves, leave]..sort((a, b) => a.start.compareTo(b.start));
     notifyListeners();
+    await _storage.saveLeaves(_leaves);
+    unawaited(syncAlarms());
+    return true;
   }
 
-  Future<void> setThemeMode(ThemeMode mode) async {
-    _settings = _settings.copyWith(themeMode: mode);
-    await _storage.saveSettings(_settings);
+  Future<void> deleteLeave(String id) async {
+    _leaves = _leaves.where((l) => l.id != id).toList();
     notifyListeners();
-  }
-
-  Future<AlarmScheduleSummary> updateAlarmPreferences(
-    AlarmPreferences pref,
-  ) async {
-    _settings = _settings.copyWith(alarm: pref);
-    await _storage.saveSettings(_settings);
-    final summary = await AlarmService.rescheduleAll(_settings);
-    _lastAlarmSummary = summary;
-    notifyListeners();
-    return summary;
-  }
-
-  Future<void> saveDayNote(DateTime date, DayNote note) async {
-    final key = DateUtilsTr.dateKey(date);
-    if (note.isEmpty) {
-      _notes.remove(key);
-    } else {
-      _notes[key] = note;
-    }
-    await _storage.saveNotes(_notes);
-    notifyListeners();
+    await _storage.saveLeaves(_leaves);
+    unawaited(syncAlarms());
   }
 }
