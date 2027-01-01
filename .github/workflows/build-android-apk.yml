@@ -1,0 +1,67 @@
+name: Build Android APK & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Flutter kur
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Eksik Android Gradle dosyalarını oluştur
+        run: |
+          if [ ! -f android/settings.gradle ] && [ ! -f android/settings.gradle.kts ]; then
+            mkdir -p /tmp/vardiyam_android_backup
+            cp -r android/app/src/main/AndroidManifest.xml android/app/src/main/res /tmp/vardiyam_android_backup/
+            flutter create --platforms=android --org=com.vardiyam --project-name=vardiyam .
+            cp /tmp/vardiyam_android_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+            cp -rf /tmp/vardiyam_android_backup/res/* android/app/src/main/res/
+            rm -rf /tmp/vardiyam_android_backup
+          fi
+
+      - name: Bağımlılıkları yükle
+        run: flutter pub get
+
+      - name: Birim testlerini çalıştır
+        run: flutter test
+
+      - name: Release APK derle
+        run: flutter build apk --release
+
+      - name: APK dosyasını yeniden adlandır
+        run: cp build/app/outputs/flutter-apk/app-release.apk Vardiyam.apk
+
+      - name: APK'yı Workflow Artifact olarak yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vardiyam-APK
+          path: Vardiyam.apk
+
+      - name: GitHub Release yayınla (v* etiketinde)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Vardiyam.apk
+          generate_release_notes: true
