@@ -29,7 +29,7 @@ class AppTheme {
       brightness: Brightness.dark,
       colorScheme: scheme,
       scaffoldBackgroundColor: ShiftPalette.darkBg,
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: ShiftPalette.darkCard,
         elevation: 0,
         margin: EdgeInsets.zero,
@@ -85,7 +85,7 @@ class AppTheme {
       brightness: Brightness.light,
       colorScheme: scheme,
       scaffoldBackgroundColor: ShiftPalette.lightBg,
-      cardTheme: CardTheme(
+      cardTheme: CardThemeData(
         color: ShiftPalette.lightCard,
         elevation: 0,
         margin: EdgeInsets.zero,

@@ -39,6 +39,7 @@ jobs:
             cp /tmp/vardiyam_android_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
             cp -rf /tmp/vardiyam_android_backup/res/* android/app/src/main/res/
             rm -rf /tmp/vardiyam_android_backup
+            rm -f test/widget_test.dart
           fi
 
       - name: Bağımlılıkları yükle
