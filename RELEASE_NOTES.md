@@ -1,11 +1,8 @@
-## Vardiyam v1.1.0
-
-> **Önemli kurulum notu:** Bu sürümle birlikte kalıcı uygulama imzasına geçildi. Eğer telefonunuzda eski **v1.0.0** sürümü kuruluysa lütfen **bir kez kaldırıp** bu APK'yı kurun. Bundan sonraki tüm güncellemeler doğrudan uygulama içinden tek dokunuşla kurulacaktır.
+## Vardiyam v1.2.0
 
 ### Yenilikler ve Düzeltmeler
-- **Sadeleştirilmiş arayüz:** İlk açılışta vardiyanızı seçersiniz; ana ekran ve takvim sadece sizin vardiyanıza odaklanır.
-- **Anlaşılır isimler:** `Gündüz Nöbeti`, `Ara İstirahat` (gündüz çıkışı ile ertesi gece arası 24 saat), `Gece Nöbeti`, `1. İstirahat` ve `2. İstirahat`.
-- **Tek seferde çok günlük izin:** İzinler sekmesinden (veya takvimde bir güne dokunarak) örneğin 6 Ocak'tan başlayan 8 günlük izin ekleyebilirsiniz; işe dönüş tarihi ve saati ana ekranda otomatik hesaplanır.
-- **Saat seçicili normal alarm:** Gündüz ve gece nöbetleri için doğrudan saat seçin (örn. `06:30`, `18:30`). İstirahat ve izin günlerinde otomatik susar.
-- **Açılışta takılma ve kilit sonrası siyah ekran hataları düzeltildi.**
-- **Çok daha küçük boyut:** `Vardiyam.apk` (arm64) yaklaşık 54 MB'tan ~10–15 MB seviyesine düşürüldü. *(Eski 32-bit telefonlar için `Vardiyam-armv7.apk` ayrıca eklenmiştir.)*
+- **Test alarmı ve çökme hatası düzeltildi:** Release APK için ProGuard/R8 kuralları eklendi, alarm ses kanalı güvenli hale getirildi ve esnek zamanlama yedeği eklendi.
+- **+10 dk yedek alarm:** Gündüz nöbeti alarmı aktifken isteğe bağlı 10 dakika sonrasına ikinci uyandırma alarmı açılabilir.
+- **Aylık tahmini fazla çalışma izni hesabı:** Haftalık 40 saat + resmi/dini tatil nöbetleri (hafta sonu ve gece dahil) üzerinden her 8 tam saat = 1 gün izin olarak hesaplanır; izinli olunan günler otomatik hariç tutulur. Takvim altında tek satırda ve İzinler sekmesinde detaylı görünür (kurumun bildirdiği kesin günü de kaydedebilirsiniz).
+- **Açık görüş haftası & esprili günlük notlar:** Her ayın ilk Pazartesi–Cuma günleri takvimde küçük nokta ile işaretlenir; o günlere denk gelen gündüz nöbetlerinde ana ekranda esprili açık görüş açıklaması çıkar.
+- **Daha sade takvim ve ayarlar:** 1. ve 2. istirahat günleri tek yeşil renkte birleştirildi, "Takvime Aktar (.ics)" kaldırıldı.

@@ -36,9 +36,11 @@ jobs:
           if [ ! -f android/settings.gradle ] && [ ! -f android/settings.gradle.kts ]; then
             mkdir -p /tmp/vardiyam_android_backup
             cp -r android/app/src/main/AndroidManifest.xml android/app/src/main/res /tmp/vardiyam_android_backup/
+            if [ -f android/app/proguard-rules.pro ]; then cp android/app/proguard-rules.pro /tmp/vardiyam_android_backup/; fi
             flutter create --platforms=android --org=com.vardiyam --project-name=vardiyam .
             cp /tmp/vardiyam_android_backup/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
             cp -rf /tmp/vardiyam_android_backup/res/* android/app/src/main/res/
+            if [ -f /tmp/vardiyam_android_backup/proguard-rules.pro ]; then cp /tmp/vardiyam_android_backup/proguard-rules.pro android/app/proguard-rules.pro; fi
             rm -rf /tmp/vardiyam_android_backup
             rm -f test/widget_test.dart
           fi

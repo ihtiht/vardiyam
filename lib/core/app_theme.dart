@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 class ShiftPalette {
   static const Color day = Color(0xFFF59E0B); // Amber (Gündüz nöbeti)
   static const Color night = Color(0xFF6366F1); // İndigo (Gece nöbeti)
-  static const Color rest1 = Color(0xFF0EA5E9); // Gökyüzü mavisi (1. istirahat)
-  static const Color rest2 = Color(0xFF10B981); // Zümrüt yeşil (2. istirahat)
+  static const Color rest = Color(0xFF10B981); // Zümrüt yeşil (1. ve 2. istirahat tek renk)
+  static const Color rest1 = rest;
+  static const Color rest2 = rest;
   static const Color leave = Color(0xFF8B5CF6); // Mor (İzin)
+  static const Color openVisit = Color(0xFF38BDF8); // Açık mavi (Açık görüş işareti)
 
   static const Color darkBg = Color(0xFF0B101B);
   static const Color darkCard = Color(0xFF131B2C);

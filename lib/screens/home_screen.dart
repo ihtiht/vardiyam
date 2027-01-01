@@ -188,23 +188,50 @@ class HomeScreen extends StatelessWidget {
                           .withOpacity(0.8),
                     ),
                   ),
-                  if (todayHoliday != null) ...[
+                  if (status.isOpenVisit || todayHoliday != null) ...[
                     const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Colors.redAccent.withOpacity(0.18),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        todayHoliday.name,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.redAccent,
-                        ),
-                      ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        if (status.isOpenVisit)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: ShiftPalette.openVisit.withOpacity(0.18),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: ShiftPalette.openVisit.withOpacity(0.45),
+                              ),
+                            ),
+                            child: const Text(
+                              'Açık Görüş Haftası',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: ShiftPalette.openVisit,
+                              ),
+                            ),
+                          ),
+                        if (todayHoliday != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withOpacity(0.18),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              todayHoliday.name,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.redAccent,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                   const SizedBox(height: 16),

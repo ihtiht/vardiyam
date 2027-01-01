@@ -195,5 +195,96 @@ void main() {
       }
       expect(planned, isNotEmpty);
     });
+
+    test('dayBackupAlarmEnabled=true ise +10 dk yedek alarm ekler', () {
+      const settings = AppSettings(
+        myShift: ShiftGroup.C,
+        dayAlarmMinutes: 390, // 06:30
+        dayAlarmEnabled: true,
+        dayBackupAlarmEnabled: true,
+      );
+      final planned = AlarmPlanner.plan(
+        settings,
+        const [],
+        DateTime(2027, 1, 2, 12, 0),
+        days: 5,
+      );
+      expect(planned.length, 2);
+      expect(planned[0].when, DateTime(2027, 1, 3, 6, 30));
+      expect(planned[0].isBackup, isFalse);
+      expect(planned[1].when, DateTime(2027, 1, 3, 6, 40));
+      expect(planned[1].isBackup, isTrue);
+    });
+  });
+
+  group('Açık Görüş Haftası ve Fazla Çalışma Hesabı', () {
+    test('Ocak 2027 açık görüş: 4–8 Ocak (Pzt–Cuma)', () {
+      expect(ShiftEngine.isOpenVisitDay(DateTime.utc(2027, 1, 1)), isFalse);
+      expect(ShiftEngine.isOpenVisitDay(DateTime.utc(2027, 1, 3)), isFalse);
+      expect(ShiftEngine.isOpenVisitDay(DateTime.utc(2027, 1, 4)), isTrue);
+      expect(ShiftEngine.isOpenVisitDay(DateTime.utc(2027, 1, 8)), isTrue);
+      expect(ShiftEngine.isOpenVisitDay(DateTime.utc(2027, 1, 9)), isFalse);
+      expect(ShiftEngine.isOpenVisitDay(DateTime.utc(2027, 1, 11)), isFalse);
+    });
+
+    test('Açık görüş gündüz nöbetinde isOpenVisit=true döner', () {
+      // 7 Ocak 2027 Perşembe: C = Gündüz + açık görüş haftası
+      final status = ShiftEngine.currentStatus(
+        ShiftGroup.C,
+        DateTime(2027, 1, 7, 10, 0),
+        defaultSettings,
+        const [],
+      );
+      expect(status.kind, StatusKind.onDutyDay);
+      expect(status.isOpenVisit, isTrue);
+      expect(status.subtitle.toLowerCase(), contains('açık görüş'));
+    });
+
+    test('Ocak 2027 C vardiyası (izinsiz): 15 nöbet (180 sa) - 20 iş günü (160 sa) = 2 gün (+4 sa)', () {
+      final est = ShiftEngine.estimateMonthlyOvertime(
+        ShiftGroup.C,
+        2027,
+        1,
+        const [],
+      );
+      expect(est.shiftCount, 15);
+      expect(est.workedHours, 180);
+      expect(est.normalWorkDays, 20); // 21 hafta içi - 1 Ocak Yılbaşı
+      expect(est.requiredHours, 160);
+      expect(est.overtimeHours, 20);
+      expect(est.leaveDays, 2);
+      expect(est.remainderHours, 4);
+    });
+
+    test('Yıllık izinli günler fazla çalışma hesabından düşülür', () {
+      final leave = Leave(
+        id: 'l1',
+        start: DateTime.utc(2027, 1, 4), // 4-15 Ocak: 12 gün izin
+        days: 12,
+      );
+      final withLeave = ShiftEngine.estimateMonthlyOvertime(
+        ShiftGroup.C,
+        2027,
+        1,
+        [leave],
+      );
+      expect(withLeave.leaveDaysInMonth, 12);
+      expect(withLeave.shiftCount, lessThan(15));
+    });
+
+    test('Hafta sonuna denk gelen bayram nöbetleri (gündüz veya gece) +8 sa bonus alır', () {
+      // 1 Mayıs 2027 Cumartesi = Emek ve Dayanışma Günü.
+      // Hangi vardiya 1 Mayıs'ta gece nöbetindeyse weekendHolidayBonusHours >= 8 olmalı.
+      final nightGroup =
+          ShiftEngine.shiftForPhase(DateTime.utc(2027, 5, 1), ShiftPhase.night)!;
+      final est = ShiftEngine.estimateMonthlyOvertime(
+        nightGroup,
+        2027,
+        5,
+        const [],
+      );
+      expect(est.holidayShifts, greaterThanOrEqualTo(1));
+      expect(est.weekendHolidayBonusHours, greaterThanOrEqualTo(8));
+    });
   });
 }

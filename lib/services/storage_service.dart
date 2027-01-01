@@ -5,6 +5,7 @@ import '../models/shift_models.dart';
 class StorageService {
   static const String _settingsKey = 'vardiyam_settings_v2';
   static const String _leavesKey = 'vardiyam_leaves_v1';
+  static const String _confirmedOvertimeKey = 'vardiyam_overtime_confirmed_v1';
 
   Future<void> _cleanupOld(SharedPreferences prefs) async {
     try {
@@ -57,6 +58,30 @@ class StorageService {
         _leavesKey,
         jsonEncode(leaves.map((e) => e.toJson()).toList()),
       );
+    } catch (_) {}
+  }
+
+  /// Kurumun bildirdiği kesin aylık fazla çalışma günleri ("YYYY-MM" -> gün).
+  Future<Map<String, int>> loadConfirmedOvertime() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_confirmedOvertimeKey);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final out = <String, int>{};
+      decoded.forEach((k, v) {
+        if (v is int) out[k] = v;
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveConfirmedOvertime(Map<String, int> data) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_confirmedOvertimeKey, jsonEncode(data));
     } catch (_) {}
   }
 }

@@ -62,11 +62,16 @@ def patch_kts(path):
         if "useLegacyPackaging" not in s:
             s = s.replace("buildTypes {", inject.lstrip(), 1)
 
-    # (c) Release signing config
+    # (c) Release signing config + ProGuard keep rules (flutter_local_notifications / Gson)
     debug_anchor = 'signingConfigs.getByName("debug")'
     if debug_anchor not in s:
         fail(f"Anchor '{debug_anchor}' not found", s)
-    s = s.replace(debug_anchor, 'signingConfigs.getByName("release")', 1)
+    s = s.replace(
+        debug_anchor,
+        'signingConfigs.getByName("release")\n'
+        '            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
+        1,
+    )
 
     with open(path, "w", encoding="utf-8") as f:
         f.write(s)
@@ -127,7 +132,12 @@ def patch_groovy(path):
     debug_anchor = "signingConfigs.debug"
     if debug_anchor not in s:
         fail(f"Anchor '{debug_anchor}' not found", s)
-    s = s.replace(debug_anchor, "signingConfigs.release", 1)
+    s = s.replace(
+        debug_anchor,
+        "signingConfigs.release\n"
+        "            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'",
+        1,
+    )
 
     with open(path, "w", encoding="utf-8") as f:
         f.write(s)

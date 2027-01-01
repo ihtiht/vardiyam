@@ -37,6 +37,7 @@ class _DayDetailSheet extends StatelessWidget {
     final myPhase = ShiftEngine.phaseFor(myShift, date);
     final leave = ShiftEngine.leaveOn(date, controller.leaves);
     final holiday = TurkishHolidays.forDate(date);
+    final isOpenVisit = ShiftEngine.isOpenVisitDay(date);
     final dayGroup = ShiftEngine.shiftForPhase(date, ShiftPhase.day);
     final nightGroup = ShiftEngine.shiftForPhase(date, ShiftPhase.night);
 
@@ -81,6 +82,36 @@ class _DayDetailSheet extends StatelessWidget {
                   : ShiftPhasePill(phase: myPhase),
             ],
           ),
+          if (isOpenVisit) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: ShiftPalette.openVisit.withOpacity(0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: ShiftPalette.openVisit.withOpacity(0.4),
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.groups_rounded,
+                      size: 17, color: ShiftPalette.openVisit),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Açık görüş haftası (Pzt–Cuma)',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: ShiftPalette.openVisit,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (holiday != null) ...[
             const SizedBox(height: 12),
             Container(

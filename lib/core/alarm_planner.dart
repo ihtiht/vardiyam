@@ -5,19 +5,19 @@ class PlannedAlarm {
   final DateTime when;
   final ShiftPhase phase;
   final DateTime shiftStart;
+  final bool isBackup;
 
   const PlannedAlarm({
     required this.when,
     required this.phase,
     required this.shiftStart,
+    this.isBackup = false,
   });
 }
 
 /// Alarm zamanlarını hesaplayan saf Dart planlayıcı.
 class AlarmPlanner {
   /// Nöbet başlangıcından önceki, seçilen saate denk gelen en son an.
-  /// Örn: nöbet 08:00, alarm 06:30 → aynı gün 06:30.
-  /// Örn: nöbet 08:00, alarm 23:00 → önceki gün 23:00.
   static DateTime alarmTimeFor(DateTime shiftStart, int alarmMinutes) {
     var candidate = DateTime(
       shiftStart.year,
@@ -65,6 +65,17 @@ class AlarmPlanner {
         final when = alarmTimeFor(start, settings.dayAlarmMinutes!);
         if (when.isAfter(now)) {
           result.add(PlannedAlarm(when: when, phase: phase, shiftStart: start));
+        }
+        if (settings.dayBackupAlarmEnabled) {
+          final backupWhen = when.add(const Duration(minutes: 10));
+          if (backupWhen.isAfter(now) && backupWhen.isBefore(start)) {
+            result.add(PlannedAlarm(
+              when: backupWhen,
+              phase: phase,
+              shiftStart: start,
+              isBackup: true,
+            ));
+          }
         }
       } else if (phase == ShiftPhase.night && nightOn) {
         final start = DateTime(

@@ -1,7 +1,7 @@
 /// Uygulama genel ayarları ve GitHub güncelleme adresi.
 class AppConfig {
   static const String appName = 'Vardiyam';
-  static const String fallbackVersion = '1.1.0';
+  static const String fallbackVersion = '1.2.0';
 
   /// GitHub deponuzu oluşturduktan sonra buraya "kullanici_adi/repo_adi" yazın.
   /// Örn: 'ahmetyilmaz/vardiyam'

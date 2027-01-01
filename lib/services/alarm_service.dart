@@ -29,17 +29,22 @@ class AlarmPermissionState {
   });
 }
 
+class AlarmTestResult {
+  final bool ok;
+  final String message;
+
+  const AlarmTestResult({required this.ok, required this.message});
+}
+
 /// Nöbet alarmı servisi. Hiçbir metot hata fırlatmaz (tümü try/catch içinde).
 /// Yalnızca Android'de çalışır; web / iPhone'da no-op.
 class AlarmService {
   static final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   static bool _initialized = false;
+  static String? lastError;
 
-  static const String _channelId = 'vardiyam_alarm_v2';
-  static const String _oldChannelId = 'vardiyam_shift_alarm_v1';
-  static final AndroidNotificationSound _alarmSound =
-      UriAndroidNotificationSound('content://settings/system/alarm_alert');
+  static const String _channelId = 'vardiyam_alarm_v3';
 
   static bool get isSupported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -65,24 +70,29 @@ class AlarmService {
 
       final android = _android;
       if (android != null) {
-        try {
-          await android.deleteNotificationChannel(_oldChannelId);
-        } catch (_) {}
+        for (final oldId in const [
+          'vardiyam_shift_alarm_v1',
+          'vardiyam_alarm_v2',
+        ]) {
+          try {
+            await android.deleteNotificationChannel(oldId);
+          } catch (_) {}
+        }
         await android.createNotificationChannel(
-          AndroidNotificationChannel(
+          const AndroidNotificationChannel(
             _channelId,
             'Nöbet Alarmları',
-            description: 'Nöbet öncesi çalan alarmlar.',
+            description: 'Nöbet öncesi çalan yüksek öncelikli alarmlar.',
             importance: Importance.max,
             playSound: true,
             enableVibration: true,
-            sound: _alarmSound,
             audioAttributesUsage: AudioAttributesUsage.alarm,
           ),
         );
       }
       _initialized = true;
     } catch (e) {
+      lastError = e.toString();
       debugPrint('AlarmService.initialize hata: $e');
     }
   }
@@ -115,7 +125,10 @@ class AlarmService {
     if (!isSupported) return;
     try {
       await initialize();
-      await _android?.requestNotificationsPermission();
+      final already = await _android?.areNotificationsEnabled() ?? false;
+      if (!already) {
+        await _android?.requestNotificationsPermission();
+      }
     } catch (e) {
       debugPrint('requestNotificationPermission hata: $e');
     }
@@ -165,9 +178,9 @@ class AlarmService {
       int ok = 0;
       DateTime? first;
       for (final p in planned) {
-        final title = p.phase == ShiftPhase.day
-            ? 'Gündüz nöbeti'
-            : 'Gece nöbeti';
+        final title = p.isBackup
+            ? 'Gündüz nöbeti (Yedek alarm)'
+            : (p.phase == ShiftPhase.day ? 'Gündüz nöbeti' : 'Gece nöbeti');
         final body =
             '${DateUtilsTr.formatTime(p.shiftStart.hour * 60 + p.shiftStart.minute)} nöbetine hazırlan.';
         final done = await _scheduleOne(
@@ -188,6 +201,7 @@ class AlarmService {
         message: ok > 0 ? '$ok alarm kuruldu.' : 'Alarm kurulamadı.',
       );
     } catch (e) {
+      lastError = e.toString();
       debugPrint('rescheduleAll hata: $e');
       return const AlarmScheduleSummary(
         count: 0,
@@ -203,73 +217,105 @@ class AlarmService {
     required String body,
     required bool exact,
   }) async {
-    try {
-      final tzTime = tz.TZDateTime(
-        tz.local,
-        whenLocal.year,
-        whenLocal.month,
-        whenLocal.day,
-        whenLocal.hour,
-        whenLocal.minute,
-        whenLocal.second,
-      );
+    final tzTime = tz.TZDateTime(
+      tz.local,
+      whenLocal.year,
+      whenLocal.month,
+      whenLocal.day,
+      whenLocal.hour,
+      whenLocal.minute,
+      whenLocal.second,
+    );
 
-      final details = AndroidNotificationDetails(
-        _channelId,
-        'Nöbet Alarmları',
-        channelDescription: 'Nöbet öncesi çalan alarmlar.',
-        importance: Importance.max,
-        priority: Priority.max,
-        category: AndroidNotificationCategory.alarm,
-        playSound: true,
-        sound: _alarmSound,
-        enableVibration: true,
-        audioAttributesUsage: AudioAttributesUsage.alarm,
-        visibility: NotificationVisibility.public,
-        autoCancel: true,
-        ongoing: false,
-        additionalFlags: Int32List.fromList(<int>[4]), // FLAG_INSISTENT
-        actions: const <AndroidNotificationAction>[
-          AndroidNotificationAction('kapat', 'Kapat', cancelNotification: true),
-        ],
-      );
+    final details = AndroidNotificationDetails(
+      _channelId,
+      'Nöbet Alarmları',
+      channelDescription: 'Nöbet öncesi çalan yüksek öncelikli alarmlar.',
+      importance: Importance.max,
+      priority: Priority.max,
+      category: AndroidNotificationCategory.alarm,
+      playSound: true,
+      enableVibration: true,
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+      visibility: NotificationVisibility.public,
+      autoCancel: true,
+      ongoing: false,
+      additionalFlags: Int32List.fromList(<int>[4]), // FLAG_INSISTENT
+      actions: const <AndroidNotificationAction>[
+        AndroidNotificationAction('kapat', 'Kapat', cancelNotification: true),
+      ],
+    );
 
-      await _plugin.zonedSchedule(
-        id,
-        title,
-        body,
-        tzTime,
-        NotificationDetails(android: details),
-        androidScheduleMode: exact
-            ? AndroidScheduleMode.alarmClock
-            : AndroidScheduleMode.inexactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-      );
-      return true;
-    } catch (e) {
-      debugPrint('zonedSchedule hata: $e');
-      return false;
+    final modes = exact
+        ? const [
+            AndroidScheduleMode.alarmClock,
+            AndroidScheduleMode.exactAllowWhileIdle,
+            AndroidScheduleMode.inexactAllowWhileIdle,
+          ]
+        : const [AndroidScheduleMode.inexactAllowWhileIdle];
+
+    for (final mode in modes) {
+      try {
+        await _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          tzTime,
+          NotificationDetails(android: details),
+          androidScheduleMode: mode,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+        );
+        lastError = null;
+        return true;
+      } catch (e) {
+        lastError = e.toString();
+        debugPrint('zonedSchedule ($mode) hata: $e');
+      }
     }
+    return false;
   }
 
-  static Future<bool> triggerTest() async {
-    if (!isSupported) return false;
+  static Future<AlarmTestResult> triggerTest() async {
+    if (!isSupported) {
+      return const AlarmTestResult(
+        ok: false,
+        message: 'Test alarmı yalnızca Android uygulamasında çalışır.',
+      );
+    }
     try {
       await initialize();
+      final notifOk = await _android?.areNotificationsEnabled() ?? true;
+      if (!notifOk) {
+        await _android?.requestNotificationsPermission();
+      }
       bool exact = true;
       try {
         exact = await _android?.canScheduleExactNotifications() ?? true;
       } catch (_) {}
-      return _scheduleOne(
+      final ok = await _scheduleOne(
         id: 9999,
         whenLocal: DateTime.now().add(const Duration(seconds: 10)),
         title: 'Vardiyam test alarmı',
-        body: 'Alarm sesi çalışıyor.',
+        body: 'Alarm sesi ve bildirimi çalışıyor.',
         exact: exact,
       );
-    } catch (_) {
-      return false;
+      if (ok) {
+        return const AlarmTestResult(
+          ok: true,
+          message: 'Test alarmı kuruldu, 10 saniye sonra çalacak.',
+        );
+      }
+      final err = lastError != null ? ' ($lastError)' : '';
+      return AlarmTestResult(
+        ok: false,
+        message: 'Test alarmı kurulamadı$err',
+      );
+    } catch (e) {
+      return AlarmTestResult(
+        ok: false,
+        message: 'Test alarmı hatası: $e',
+      );
     }
   }
 }

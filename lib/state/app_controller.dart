@@ -12,15 +12,24 @@ class AppController extends ChangeNotifier {
 
   AppSettings _settings = const AppSettings();
   List<Leave> _leaves = [];
+  Map<String, int> _confirmedOvertime = {};
   bool _loaded = false;
   AlarmScheduleSummary? _lastAlarmSummary;
   AlarmPermissionState? _permissionState;
 
   AppSettings get settings => _settings;
   List<Leave> get leaves => List.unmodifiable(_leaves);
+  Map<String, int> get confirmedOvertime =>
+      Map.unmodifiable(_confirmedOvertime);
   bool get loaded => _loaded;
   AlarmScheduleSummary? get lastAlarmSummary => _lastAlarmSummary;
   AlarmPermissionState? get permissionState => _permissionState;
+
+  static String monthKey(int year, int month) =>
+      '$year-${month.toString().padLeft(2, '0')}';
+
+  int? confirmedOvertimeFor(int year, int month) =>
+      _confirmedOvertime[monthKey(year, month)];
 
   /// Yalnızca yerel tercihleri yükler. Asla hata fırlatmaz ve takılmaz.
   Future<void> load() async {
@@ -31,6 +40,9 @@ class AppController extends ChangeNotifier {
       _leaves = await _storage
           .loadLeaves()
           .timeout(const Duration(seconds: 3), onTimeout: () => <Leave>[]);
+      _confirmedOvertime = await _storage
+          .loadConfirmedOvertime()
+          .timeout(const Duration(seconds: 3), onTimeout: () => <String, int>{});
     } catch (_) {}
     _loaded = true;
     notifyListeners();
@@ -85,6 +97,12 @@ class AppController extends ChangeNotifier {
     ));
   }
 
+  Future<void> setDayBackupAlarm(bool enabled) async {
+    await _commitSettings(
+      _settings.copyWith(dayBackupAlarmEnabled: enabled),
+    );
+  }
+
   Future<void> setNightAlarm(int? minutes, bool enabled) async {
     if (enabled && enableAlarms) {
       unawaited(AlarmService.requestNotificationPermission());
@@ -120,5 +138,18 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     await _storage.saveLeaves(_leaves);
     unawaited(syncAlarms());
+  }
+
+  Future<void> setConfirmedOvertime(int year, int month, int? days) async {
+    final key = monthKey(year, month);
+    final updated = Map<String, int>.from(_confirmedOvertime);
+    if (days == null) {
+      updated.remove(key);
+    } else {
+      updated[key] = days;
+    }
+    _confirmedOvertime = updated;
+    notifyListeners();
+    await _storage.saveConfirmedOvertime(_confirmedOvertime);
   }
 }

@@ -146,6 +146,7 @@ class AppSettings {
   final ThemeMode themeMode;
   final int? dayAlarmMinutes; // gün içindeki saat (dakika), null = seçilmedi
   final bool dayAlarmEnabled;
+  final bool dayBackupAlarmEnabled; // +10 dk yedek alarm
   final int? nightAlarmMinutes;
   final bool nightAlarmEnabled;
 
@@ -155,6 +156,7 @@ class AppSettings {
     this.themeMode = ThemeMode.dark,
     this.dayAlarmMinutes,
     this.dayAlarmEnabled = false,
+    this.dayBackupAlarmEnabled = false,
     this.nightAlarmMinutes,
     this.nightAlarmEnabled = false,
   });
@@ -169,6 +171,7 @@ class AppSettings {
     int? dayAlarmMinutes,
     bool clearDayAlarmMinutes = false,
     bool? dayAlarmEnabled,
+    bool? dayBackupAlarmEnabled,
     int? nightAlarmMinutes,
     bool clearNightAlarmMinutes = false,
     bool? nightAlarmEnabled,
@@ -181,6 +184,8 @@ class AppSettings {
           ? null
           : (dayAlarmMinutes ?? this.dayAlarmMinutes),
       dayAlarmEnabled: dayAlarmEnabled ?? this.dayAlarmEnabled,
+      dayBackupAlarmEnabled:
+          dayBackupAlarmEnabled ?? this.dayBackupAlarmEnabled,
       nightAlarmMinutes: clearNightAlarmMinutes
           ? null
           : (nightAlarmMinutes ?? this.nightAlarmMinutes),
@@ -194,6 +199,7 @@ class AppSettings {
         'themeMode': themeMode.name,
         'dayAlarmMinutes': dayAlarmMinutes,
         'dayAlarmEnabled': dayAlarmEnabled,
+        'dayBackupAlarmEnabled': dayBackupAlarmEnabled,
         'nightAlarmMinutes': nightAlarmMinutes,
         'nightAlarmEnabled': nightAlarmEnabled,
       };
@@ -217,6 +223,7 @@ class AppSettings {
       themeMode: theme,
       dayAlarmMinutes: json['dayAlarmMinutes'] as int?,
       dayAlarmEnabled: json['dayAlarmEnabled'] as bool? ?? false,
+      dayBackupAlarmEnabled: json['dayBackupAlarmEnabled'] as bool? ?? false,
       nightAlarmMinutes: json['nightAlarmMinutes'] as int?,
       nightAlarmEnabled: json['nightAlarmEnabled'] as bool? ?? false,
     );

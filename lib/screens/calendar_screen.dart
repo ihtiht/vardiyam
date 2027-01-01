@@ -34,6 +34,99 @@ class _CalendarScreenState extends State<CalendarScreen> {
     });
   }
 
+  void _showOvertimeSheet(OvertimeEstimate est, int? confirmedDays) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${DateUtilsTr.months[est.month - 1]} ${est.year} • Fazla Çalışma',
+                style:
+                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      confirmedDays != null
+                          ? 'Kesinleşen: $confirmedDays gün'
+                          : 'Tahmini: ${est.shortLeaveLabel}',
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        color: ShiftPalette.day,
+                      ),
+                    ),
+                  ),
+                  if (confirmedDays != null)
+                    Chip(
+                      label: Text('Tahmini: ${est.shortLeaveLabel}',
+                          style: const TextStyle(fontSize: 11.5)),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                est.breakdownText,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (est.holidayShifts > 0) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Resmi/dini tatil nöbeti: ${est.holidayShifts} nöbet (gündüz + gece dahil)',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withOpacity(0.75),
+                  ),
+                ),
+              ],
+              if (est.leaveDaysInMonth > 0) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Bu ayda ${est.leaveDaysInMonth} izinli gün hesaptan düşüldü.',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: ShiftPalette.leave,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Text(
+                'Not: Her 8 tam fazla saat 1 gün izine denk gelir. Kesin sayı ay sonunda kurum puantajına göre belirlenir.',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurface
+                      .withOpacity(0.58),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = widget.controller.settings;
@@ -45,6 +138,15 @@ class _CalendarScreenState extends State<CalendarScreen> {
         DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0).day;
     final leadingEmpty = firstDay.weekday - 1; // Pazartesi = 0
     final totalCells = ((leadingEmpty + daysInMonth + 6) ~/ 7) * 7;
+
+    final overtime = ShiftEngine.estimateMonthlyOvertime(
+      myShift,
+      _focusedMonth.year,
+      _focusedMonth.month,
+      leaves,
+    );
+    final confirmedDays = widget.controller
+        .confirmedOvertimeFor(_focusedMonth.year, _focusedMonth.month);
 
     return Scaffold(
       appBar: AppBar(
@@ -153,6 +255,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
               final cellLabel = onLeave ? 'İzin' : phase.cellLabel;
               final isToday = DateUtilsTr.isSameDay(date, now);
               final holiday = TurkishHolidays.forDate(date);
+              final openVisit = ShiftEngine.isOpenVisitDay(date);
 
               return InkWell(
                 onTap: () => showDayDetailSheet(
@@ -161,70 +264,115 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   date: date,
                 ),
                 borderRadius: BorderRadius.circular(11),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: cellColor.withOpacity(isToday ? 0.30 : 0.15),
-                    borderRadius: BorderRadius.circular(11),
-                    border: Border.all(
-                      color: isToday
-                          ? Colors.white
-                          : holiday != null
-                              ? Colors.redAccent.withOpacity(0.85)
-                              : cellColor.withOpacity(0.38),
-                      width: isToday ? 2 : 1,
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '$dayNum',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight:
-                              isToday ? FontWeight.w900 : FontWeight.w700,
-                          color: holiday != null ? Colors.redAccent : null,
+                child: Stack(
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      height: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 3, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: cellColor.withOpacity(isToday ? 0.30 : 0.15),
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: isToday
+                              ? Colors.white
+                              : holiday != null
+                                  ? Colors.redAccent.withOpacity(0.85)
+                                  : cellColor.withOpacity(0.38),
+                          width: isToday ? 2 : 1,
                         ),
                       ),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          cellLabel,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: cellColor,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '$dayNum',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight:
+                                  isToday ? FontWeight.w900 : FontWeight.w700,
+                              color: holiday != null ? Colors.redAccent : null,
+                            ),
+                          ),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              cellLabel,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: cellColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (openVisit)
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: Container(
+                          width: 6,
+                          height: 6,
+                          decoration: const BoxDecoration(
+                            color: ShiftPalette.openVisit,
+                            shape: BoxShape.circle,
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                  ],
                 ),
               );
             },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Wrap(
             spacing: 12,
             runSpacing: 8,
             alignment: WrapAlignment.center,
-            children: [
-              ...ShiftPhase.values.map(
-                (p) => _LegendItem(color: p.color, label: p.shortTitle),
+            children: const [
+              _LegendItem(color: ShiftPalette.day, label: 'Gündüz'),
+              _LegendItem(color: ShiftPalette.night, label: 'Gece'),
+              _LegendItem(color: ShiftPalette.rest, label: 'İstirahat'),
+              _LegendItem(color: ShiftPalette.leave, label: 'İzin'),
+              _LegendItem(
+                color: ShiftPalette.openVisit,
+                label: 'Açık Görüş',
+                isDot: true,
               ),
-              const _LegendItem(color: ShiftPalette.leave, label: 'İzin'),
             ],
           ),
-          const SizedBox(height: 10),
-          Center(
-            child: Text(
-              'Güne dokunarak o günden izin ekleyebilirsiniz.',
-              style: TextStyle(
-                fontSize: 11.5,
-                color:
-                    Theme.of(context).colorScheme.onSurface.withOpacity(0.55),
+          const SizedBox(height: 14),
+
+          // Aylık tek satır fazla çalışma özeti (dokununca detay)
+          InkWell(
+            onTap: () => _showOvertimeSheet(overtime, confirmedDays),
+            borderRadius: BorderRadius.circular(14),
+            child: Card(
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                child: Row(
+                  children: [
+                    const Icon(Icons.timer_outlined,
+                        size: 18, color: ShiftPalette.day),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        confirmedDays != null
+                            ? 'Bu ay: ${overtime.shiftCount} nöbet • Kesin +$confirmedDays gün fazla çalışma izni'
+                            : 'Bu ay: ${overtime.shiftCount} nöbet • Tahmini +${overtime.shortLeaveLabel} fazla çalışma izni',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const Icon(Icons.info_outline_rounded, size: 17),
+                  ],
+                ),
               ),
             ),
           ),
@@ -237,8 +385,13 @@ class _CalendarScreenState extends State<CalendarScreen> {
 class _LegendItem extends StatelessWidget {
   final Color color;
   final String label;
+  final bool isDot;
 
-  const _LegendItem({required this.color, required this.label});
+  const _LegendItem({
+    required this.color,
+    required this.label,
+    this.isDot = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -246,11 +399,12 @@ class _LegendItem extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 11,
-          height: 11,
+          width: isDot ? 8 : 11,
+          height: isDot ? 8 : 11,
           decoration: BoxDecoration(
             color: color,
-            borderRadius: BorderRadius.circular(3),
+            shape: isDot ? BoxShape.circle : BoxShape.rectangle,
+            borderRadius: isDot ? null : BorderRadius.circular(3),
           ),
         ),
         const SizedBox(width: 5),

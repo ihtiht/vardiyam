@@ -4,7 +4,6 @@ import '../core/app_config.dart';
 import '../core/date_utils_tr.dart';
 import '../models/shift_models.dart';
 import '../services/alarm_service.dart';
-import '../services/ics_export_service.dart';
 import '../services/update_service.dart';
 import '../state/app_controller.dart';
 import '../widgets/shift_badge.dart';
@@ -177,7 +176,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           const SizedBox(height: 14),
 
-          // 2. Nöbet Saati (tek ayar: gündüz başlangıcı)
+          // 2. Nöbet Saati
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -211,195 +210,201 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           const SizedBox(height: 14),
 
-          // 3. Alarmlar (Android) / iPhone PWA açıklaması
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: isAndroid
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+          // 3. Alarmlar (Android) / Web açıklaması
+          if (isAndroid)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
                       children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.alarm_rounded, color: Color(0xFFF59E0B)),
-                            SizedBox(width: 8),
-                            Text(
-                              'Alarmlar',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
+                        Icon(Icons.alarm_rounded, color: Color(0xFFF59E0B)),
+                        SizedBox(width: 8),
                         Text(
-                          'Sadece nöbet günlerinde çalar; istirahat ve izin günlerinde çalmaz.',
+                          'Alarmlar',
                           style: TextStyle(
-                            fontSize: 12.5,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withOpacity(0.7),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        _AlarmClockRow(
-                          icon: Icons.wb_sunny_rounded,
-                          color: ShiftPhase.day.color,
-                          title: 'Gündüz nöbeti alarmı',
-                          timeText: s.dayAlarmMinutes != null
-                              ? DateUtilsTr.formatTime(s.dayAlarmMinutes!)
-                              : 'Saat seç',
-                          hasTime: s.dayAlarmMinutes != null,
-                          enabled: s.dayAlarmEnabled,
-                          onTapTime: () => _pickAlarmTime(isDay: true),
-                          onToggle: (v) => _toggleAlarm(isDay: true, value: v),
-                        ),
-                        const Divider(height: 16),
-                        _AlarmClockRow(
-                          icon: Icons.nights_stay_rounded,
-                          color: ShiftPhase.night.color,
-                          title: 'Gece nöbeti alarmı',
-                          timeText: s.nightAlarmMinutes != null
-                              ? DateUtilsTr.formatTime(s.nightAlarmMinutes!)
-                              : 'Saat seç',
-                          hasTime: s.nightAlarmMinutes != null,
-                          enabled: s.nightAlarmEnabled,
-                          onTapTime: () => _pickAlarmTime(isDay: false),
-                          onToggle: (v) => _toggleAlarm(isDay: false, value: v),
-                        ),
-                        if (alarmSummary?.next != null) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            'Sıradaki alarm: ${DateUtilsTr.formatShort(alarmSummary!.next!)} • ${DateUtilsTr.formatTime(alarmSummary.next!.hour * 60 + alarmSummary.next!.minute)}',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF10B981),
-                            ),
-                          ),
-                        ],
-                        if (perm != null && !perm.exactAlarmsAllowed) ...[
-                          const SizedBox(height: 12),
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Colors.amber.withOpacity(0.14),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                  color: Colors.amber.withOpacity(0.5)),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.warning_amber_rounded,
-                                    color: Colors.amber, size: 20),
-                                const SizedBox(width: 8),
-                                const Expanded(
-                                  child: Text(
-                                    'Tam saatinde çalması için kesin alarm izni gerekli.',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                TextButton(
-                                  onPressed: () async {
-                                    await AlarmService.openExactAlarmSettings();
-                                    await widget.controller
-                                        .refreshPermissionState();
-                                    await widget.controller.syncAlarms();
-                                  },
-                                  child: const Text('İzin ver'),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            await AlarmService.requestNotificationPermission();
-                            final ok = await AlarmService.triggerTest();
-                            if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  ok
-                                      ? 'Test alarmı 10 saniye sonra çalacak.'
-                                      : 'Test alarmı kurulamadı. Bildirim iznini kontrol edin.',
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.notifications_active_rounded,
-                              size: 18),
-                          label: const Text('Test alarmı (10 sn)'),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'İpucu: Xiaomi / Samsung cihazlarda telefon Ayarlar → Pil bölümünden Vardiyam için "Kısıtlama yok" seçmeniz alarmın dakikliğini artırır.',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withOpacity(0.6),
-                          ),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.event_available_rounded,
-                                color: Color(0xFFF59E0B)),
-                            SizedBox(width: 8),
-                            Text(
-                              'iPhone / Web Uyarıları',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Apple kısıtlaması nedeniyle web uygulamaları arka planda çalar saat kuramaz. Aşağıdaki "Takvime Aktar (.ics)" ile 6 aylık nöbetlerinizi Apple Takvim\'e ekleyebilirsiniz.',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withOpacity(0.75),
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ],
                     ),
-            ),
-          ),
-
-          const SizedBox(height: 14),
-
-          // 4. Takvime Aktar (.ics)
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.calendar_month_rounded),
-              title: const Text(
-                'Takvime Aktar (.ics)',
-                style: TextStyle(fontWeight: FontWeight.w700),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Sadece nöbet günlerinde çalar; istirahat ve izin günlerinde çalmaz.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withOpacity(0.7),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _AlarmClockRow(
+                      icon: Icons.wb_sunny_rounded,
+                      color: ShiftPhase.day.color,
+                      title: 'Gündüz nöbeti alarmı',
+                      timeText: s.dayAlarmMinutes != null
+                          ? DateUtilsTr.formatTime(s.dayAlarmMinutes!)
+                          : 'Saat seç',
+                      hasTime: s.dayAlarmMinutes != null,
+                      enabled: s.dayAlarmEnabled,
+                      onTapTime: () => _pickAlarmTime(isDay: true),
+                      onToggle: (v) => _toggleAlarm(isDay: true, value: v),
+                    ),
+                    if (s.dayAlarmMinutes != null && s.dayAlarmEnabled)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 34, top: 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '+10 dk yedek alarm (${DateUtilsTr.formatTime(s.dayAlarmMinutes! + 10)})',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface
+                                      .withOpacity(0.75),
+                                ),
+                              ),
+                            ),
+                            Switch(
+                              value: s.dayBackupAlarmEnabled,
+                              onChanged: widget.controller.setDayBackupAlarm,
+                            ),
+                          ],
+                        ),
+                      ),
+                    const Divider(height: 16),
+                    _AlarmClockRow(
+                      icon: Icons.nights_stay_rounded,
+                      color: ShiftPhase.night.color,
+                      title: 'Gece nöbeti alarmı',
+                      timeText: s.nightAlarmMinutes != null
+                          ? DateUtilsTr.formatTime(s.nightAlarmMinutes!)
+                          : 'Saat seç',
+                      hasTime: s.nightAlarmMinutes != null,
+                      enabled: s.nightAlarmEnabled,
+                      onTapTime: () => _pickAlarmTime(isDay: false),
+                      onToggle: (v) => _toggleAlarm(isDay: false, value: v),
+                    ),
+                    if (alarmSummary?.next != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Sıradaki alarm: ${DateUtilsTr.formatShort(alarmSummary!.next!)} • ${DateUtilsTr.formatTime(alarmSummary.next!.hour * 60 + alarmSummary.next!.minute)}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF10B981),
+                        ),
+                      ),
+                    ],
+                    if (perm != null && !perm.exactAlarmsAllowed) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withOpacity(0.14),
+                          borderRadius: BorderRadius.circular(12),
+                          border:
+                              Border.all(color: Colors.amber.withOpacity(0.5)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.warning_amber_rounded,
+                                color: Colors.amber, size: 20),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Tam saatinde çalması için kesin alarm izni gerekli.',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () async {
+                                await AlarmService.openExactAlarmSettings();
+                                await widget.controller
+                                    .refreshPermissionState();
+                                await widget.controller.syncAlarms();
+                              },
+                              child: const Text('İzin ver'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final res = await AlarmService.triggerTest();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(res.message)),
+                        );
+                      },
+                      icon: const Icon(Icons.notifications_active_rounded,
+                          size: 18),
+                      label: const Text('Test alarmı (10 sn)'),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'İpucu: Xiaomi / Samsung cihazlarda telefon Ayarlar → Pil bölümünden Vardiyam için "Kısıtlama yok" seçmeniz alarmın dakikliğini artırır.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withOpacity(0.6),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              subtitle: const Text('6 aylık nöbetleri telefon takvimine ekle'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () =>
-                  IcsExportService.shareIcs(s, widget.controller.leaves),
+            )
+          else
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.alarm_off_rounded, color: Color(0xFFF59E0B)),
+                        SizedBox(width: 8),
+                        Text(
+                          'Alarmlar',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Otomatik nöbet alarmı yalnızca Android uygulamasında desteklenir.',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withOpacity(0.75),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
 
           const SizedBox(height: 14),
 
-          // 5. Tema
+          // 4. Tema
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -436,7 +441,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
-          // 6. Güncellemeler (Web'de gizli)
+          // 5. Güncellemeler (Web'de gizli)
           if (!kIsWeb) ...[
             const SizedBox(height: 14),
             Card(
