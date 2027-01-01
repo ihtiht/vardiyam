@@ -84,31 +84,36 @@ class HomeScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: Image.asset(
                 'assets/icon/app_icon.png',
-                width: 32,
-                height: 32,
+                width: 30,
+                height: 30,
                 fit: BoxFit.cover,
               ),
             ),
-            const SizedBox(width: 10),
-            const Text(
-              'Vardiyam',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+            const SizedBox(width: 8),
+            const Flexible(
+              child: Text(
+                'Vardiyam',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+              ),
             ),
           ],
         ),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 14),
+            padding: const EdgeInsets.only(right: 12),
             child: Chip(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
               label: Text(
                 myShift.fullName,
                 style:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                    const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
               ),
               visualDensity: VisualDensity.compact,
             ),

@@ -412,21 +412,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   const SizedBox(height: 10),
                   SegmentedButton<ThemeMode>(
+                    showSelectedIcon: false,
                     segments: const [
                       ButtonSegment(
                         value: ThemeMode.dark,
-                        label: Text('Karanlık'),
-                        icon: Icon(Icons.dark_mode_rounded),
+                        label: Text('Karanlık', overflow: TextOverflow.ellipsis),
                       ),
                       ButtonSegment(
                         value: ThemeMode.light,
-                        label: Text('Açık'),
-                        icon: Icon(Icons.light_mode_rounded),
+                        label: Text('Açık', overflow: TextOverflow.ellipsis),
                       ),
                       ButtonSegment(
                         value: ThemeMode.system,
-                        label: Text('Sistem'),
-                        icon: Icon(Icons.brightness_auto_rounded),
+                        label: Text('Sistem', overflow: TextOverflow.ellipsis),
                       ),
                     ],
                     selected: {s.themeMode},
@@ -482,7 +480,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                     ],
                     const SizedBox(height: 12),
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
                       children: [
                         OutlinedButton.icon(
                           onPressed: _checkingUpdate ? null : _checkUpdates,
@@ -496,8 +496,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               : const Icon(Icons.refresh_rounded, size: 18),
                           label: const Text('Güncelleme Kontrol Et'),
                         ),
-                        if (_updateResult?.hasUpdate == true) ...[
-                          const SizedBox(width: 8),
+                        if (_updateResult?.hasUpdate == true)
                           FilledButton.icon(
                             onPressed:
                                 _installingUpdate ? null : _installUpdate,
@@ -512,7 +511,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 : const Icon(Icons.download_rounded, size: 18),
                             label: const Text('Güncelle'),
                           ),
-                        ],
                       ],
                     ),
                   ],
